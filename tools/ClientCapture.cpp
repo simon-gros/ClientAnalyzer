@@ -388,6 +388,17 @@ int cmdWatch(const Args& a) {
 
 // The profile owns window defaults and region geometry. Replay and live
 // capture feed exactly the same engine, one complete poll at a time.
+// Window lifecycle for long live sessions; see cmdProfile.
+struct WindowTracker {
+    static constexpr int kMissLimit = 3, kBackoffMax = 30;
+    int misses = 0, wait = 0, backoff = 1;
+    bool searching = false;
+    std::string status = "ok";
+    bool miss() { return ++misses >= kMissLimit; }
+    void found() { misses = wait = 0; backoff = 1; searching = false; status = "ok"; }
+    void missing(std::string_view s) { status = s; wait = backoff; backoff = std::min(backoff * 2, kBackoffMax); }
+};
+
 int cmdProfile(Args a) {
     auto fail = [](const std::string& msg) { std::println(stderr, "error: {}", msg); return 1; };
     if (a.get("profile").empty()) return fail("expected --profile FILE");
@@ -427,11 +438,55 @@ int cmdProfile(Args a) {
     auto t = openTarget(a, true);
     if (!t) return fail(t.error());
     auto* replay = dynamic_cast<ReplayBackend*>(t->backend.get());
+    // Live windows come and go: minimising the game, a client restart or a
+    // window caught mid-resize must pause the session, not end it (ported
+    // from screen-watcher's WindowTracker). Three missed polls in a row
+    // trigger a search for the game window, backing off up to 30 polls
+    // while it stays minimised or closed.
+    WindowTracker tracker;
+    const bool desktop = a.get("output") == "desktop";
+    auto announce = [&](std::string_view status, const std::string& detail) {
+        if (desktop) std::println("window\t{}\t{}", status, detail);
+        else std::println(stderr, "window {}: {}", status, detail);
+        std::fflush(stdout);
+    };
     for (int i = 0; !*count || i < *count; ++i) {
+        auto pause = [&] { std::this_thread::sleep_for(std::chrono::milliseconds(*interval)); };
+#ifdef _WIN32
+        if (!replay && tracker.searching) {
+            if (tracker.wait > 0) { --tracker.wait; pause(); continue; }
+            const WindowQuery q = queryFrom(a);
+            if (auto w = findWindow(q)) {
+                const bool same = w->handle == t->handle, wasMissing = tracker.status != "ok";
+                t->handle = w->handle;
+                tracker.found();
+                if (wasMissing || !same)
+                    announce("ok", same ? "game window is back" : std::format("found the game window again (pid {})", w->pid));
+            } else {
+                const bool minimized = !listWindows(q).empty();
+                const auto status = minimized ? "minimized" : "gone";
+                if (tracker.status != status)
+                    announce(status, minimized ? "game window is minimized - waiting" : "game window closed - waiting for it to reopen");
+                tracker.missing(status);
+                pause();
+                continue;
+            }
+        }
+#endif
+        auto skip = [&](const std::string& why) {
+            if (replay) return false;
+            if (tracker.miss()) {
+                tracker.searching = true;
+                if (tracker.status == "ok") std::println(stderr, "warning\tcapture failed {} times: {}", WindowTracker::kMissLimit, why);
+            }
+            pause();
+            return true;
+        };
         auto size = t->backend->clientSize(t->handle);
-        if (!size) return fail(size.error());
+        if (!size) { if (skip(size.error())) continue; return fail(size.error()); }
         if (cc_regions(h, size->w, size->h)) return fail(text(cc_error));
         std::istringstream boxes(text(cc_output));
+        std::string grabError;
         for (std::string row; std::getline(boxes, row);) {
             std::istringstream fields(row);
             std::string name;
@@ -439,10 +494,12 @@ int cmdProfile(Args a) {
             if (!std::getline(fields, name, '\t') || !(fields >> b.x >> b.y >> b.w >> b.h))
                 return fail("invalid profile region");
             auto frame = t->backend->grab(t->handle, b);
-            if (!frame) return fail(name + ": " + frame.error());
+            if (!frame) { grabError = name + ": " + frame.error(); break; }
             if (cc_set_frame(h, name.c_str(), frame->bgra.data(), frame->width, frame->height,
                              static_cast<size_t>(frame->width) * 4)) return fail(text(cc_error));
         }
+        if (!grabError.empty()) { if (skip(grabError)) continue; return fail(grabError); }
+        tracker.misses = 0;
         const double timestamp = replay ? i * (*interval / 1000.0) : nowSeconds();
         if (cc_step(h, timestamp)) return fail(text(cc_error));
         if (a.get("output") == "desktop") std::println("poll\t{}", timestamp);

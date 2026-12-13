@@ -40,7 +40,7 @@ public partial class Dashboard : Window
     double goal;
     bool goalReached;
     ConnectionWatch net = new();
-    bool probing;
+    bool probing, windowGone;
     static readonly string Preferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClientAnalyzer", "preferences.json");
     void ChooseProfile()
     {
@@ -184,7 +184,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
-        efficiency = new(); health.Clear(); net = new(); LoadHistory();
+        efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -252,6 +252,16 @@ public partial class Dashboard : Window
             data.State.Clear(); return;
         }
         if (f.Length < 3) return;
+        if (f[0] == "window")
+        {
+            // Capture pauses while the game is minimised or closed and resumes by itself.
+            data.Add(elapsed, "System", char.ToUpper(f[2][0]) + f[2][1..]);
+            Status.Text = f[1] switch { "minimized" => "●   Paused · game minimised", "gone" => "●   Waiting for the game", _ => "●   Monitoring" };
+            bool tell = replay == null && Notify.IsChecked == true && (!IsVisible || ForegroundAlerts.IsChecked == true);
+            if (f[1] == "gone") { windowGone = true; if (tell) Toast("Game window closed", "Monitoring is paused and will resume when the game opens again.", timeoutMs: 10000); }
+            else if (f[1] == "ok" && windowGone) { windowGone = false; if (tell) Toast("Game window found", "Monitoring resumed.", silent: true); }
+            return;
+        }
         if (f[0] == "state") { data.State[f[1]] = f[2]; if (f[1] == "window") { ObservePoll(); data.Sample(elapsed); } }
         if (f[0] == "line")
         {
@@ -391,6 +401,8 @@ public partial class Dashboard : Window
                 window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
                 if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
                 window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;
+                window.Record("window\tminimized\tgame window is minimized - waiting"); if (!window.Status.Text.Contains("minimised") || window.data.Feed[0].Text != "Game window is minimized - waiting") return 15;
+                window.Record("window\tok\tgame window is back"); if (!window.Status.Text.Contains("Monitoring")) return 16;
                 var test = new Session("thieving", 100); test.Line("[00:00:01] You pick the target's pocket.", 1);
                 if (!test.Estimated || test.Xp != 100 || Session.Rate(test.Xp, 60) != 6000) return 2;
                 test.Line("You gain 1,200 Thieving XP.", 2); test.Line("You receive: 4 x Gold charm.", 3); test.Line("1,002 coins have been added to your money pouch.", 4);

@@ -41,6 +41,14 @@ public partial class Dashboard : Window
     bool goalReached;
     ConnectionWatch net = new();
     bool probing, windowGone;
+    // Pause alerts: notifications stop, the session keeps counting.
+    bool muted;
+    Forms.ToolStripMenuItem? muteItem;
+    // Single instance: a second launch signals this event and exits, so two
+    // dashboards can never send every alert twice (screen-watcher's singleton).
+    const string InstanceName = @"Local\ClientAnalyzer.Desktop";
+    static System.Threading.EventWaitHandle? showRequest;
+    System.Threading.RegisteredWaitHandle? showWait;
     static readonly string Preferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClientAnalyzer", "preferences.json");
     void ChooseProfile()
     {
@@ -117,12 +125,16 @@ public partial class Dashboard : Window
         tray.Text = "Client Analyzer"; tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open dashboard", null, (_, _) => Restore());
+        muteItem = new Forms.ToolStripMenuItem("Pause alerts", null, (_, _) => Mute(!muted));
+        menu.Items.Add(muteItem);
         menu.Items.Add("Stop session", null, (_, _) => Stop());
         menu.Items.Add("Exit Client Analyzer", null, (_, _) => Close());
         tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Restore(); tray.BalloonTipClicked += (_, _) => Restore();
         Loaded += (_, _) => tray.Visible = true;
-        Closing += (_, _) => { closing = true; if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
-        TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.");
+        if (showRequest != null) showWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) => Dispatcher.BeginInvoke(Restore), null, -1, false);
+        Closing += (_, _) => { closing = true; showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
+        TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
+        PauseAlerts.Click += (_, _) => Mute(!muted);
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
@@ -161,8 +173,19 @@ public partial class Dashboard : Window
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
     // A Windows toast; silent ones are visual only. Falls back to a tray balloon
     // (which always uses the system sound) if toasts are unavailable.
-    void Toast(string title, string body, bool silent = false, int timeoutMs = 8000)
+    void Mute(bool on)
     {
+        if (muted == on) return;
+        muted = on;
+        if (muteItem != null) muteItem.Text = on ? "Resume alerts" : "Pause alerts";
+        PauseAlerts.Content = on ? "Resume alerts" : "Pause alerts";
+        tray.Text = on ? "Client Analyzer · alerts paused" : "Client Analyzer";
+        data.Add(elapsed, "System", on ? "Alerts paused - the session keeps counting" : "Alerts resumed");
+        Refresh();
+    }
+    void Toast(string title, string body, bool silent = false, int timeoutMs = 8000, bool force = false)
+    {
+        if (muted && !force) return;
         title = title.Length > 60 ? title[..60] : title;
         body = string.IsNullOrWhiteSpace(body) ? "Check the dashboard" : body[..Math.Min(body.Length, 245)];
         try
@@ -328,7 +351,7 @@ public partial class Dashboard : Window
                 }
                 Pair(Rows, "XP per action", data.Xp == 0 || data.Actions == 0 ? "—" : (data.Xp / data.Actions).ToString("N1"));
                 Pair(Rows, "Successful actions", Num(data.Actions)); Pair(Rows, "Average seconds per action", data.Actions == 0 ? "—" : (elapsed / data.Actions).ToString("N1"));
-                Pair(Rows, "Kills / hour", Rate(data.Kills)); Pair(Rows, "Deaths", Num(data.Deaths)); Pair(Rows, "Stuns", Num(data.Stuns)); Pair(Rows, "Profile alerts", Num(data.Alerts));
+                Pair(Rows, "Kills / hour", Rate(data.Kills)); Pair(Rows, "Deaths", Num(data.Deaths)); Pair(Rows, "Stuns", Num(data.Stuns)); Pair(Rows, "Profile alerts", muted ? $"{Num(data.Alerts)} · notifications paused" : Num(data.Alerts), muted ? Gold : White);
                 if (replay == null && worker != null && NetAlerts.IsChecked == true)
                 {
                     Pair(Rows, "Internet", net.Down ? $"Down for {watch.Elapsed.TotalSeconds - net.DownSince:N0} s" : net.LatencyMs is long ms ? $"Online · {ms} ms" : "Checking…", net.Down ? "#FF9F8E" : Mint);
@@ -349,7 +372,7 @@ public partial class Dashboard : Window
         Pair(Performance, "Drops / hour", Rate(data.Drops), Lilac, 20);
         Pair(Performance, "Boss kills", Num(data.Kills), White, 20);
         Pair(Performance, "Since last action", data.LastAction < 0 ? "—" : Time(Math.Max(0, elapsed - data.LastAction)), Blue, 20);
-        Pair(Performance, "Alerts", Num(data.Alerts), Mint, 20);
+        Pair(Performance, "Alerts", muted ? $"{Num(data.Alerts)} · paused" : Num(data.Alerts), muted ? Gold : Mint, 20);
         Recent.Children.Clear(); TopLoot.Children.Clear(); Events(Recent, 6); Drops(TopLoot, 6); Draw();
     }
     void Draw()
@@ -389,8 +412,17 @@ public partial class Dashboard : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        bool selfTest = args.Length > 0 && args[0] == "--self-test";
+        System.Threading.Mutex? instance = null;
+        if (!selfTest)
+        {
+            instance = new System.Threading.Mutex(true, InstanceName, out bool first);
+            showRequest = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, InstanceName + ".Show");
+            if (!first) { showRequest.Set(); return 0; }
+        }
+        GC.KeepAlive(instance);
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var window = new Dashboard(args.Length > 0 && args[0] == "--self-test");
+        var window = new Dashboard(selfTest);
         if (args.Length == 2 && args[0] == "--self-test")
         {
             try
@@ -403,6 +435,8 @@ public partial class Dashboard : Window
                 window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;
                 window.Record("window\tminimized\tgame window is minimized - waiting"); if (!window.Status.Text.Contains("minimised") || window.data.Feed[0].Text != "Game window is minimized - waiting") return 15;
                 window.Record("window\tok\tgame window is back"); if (!window.Status.Text.Contains("Monitoring")) return 16;
+                window.Mute(true); if (!window.muted || window.muteItem!.Text != "Resume alerts" || window.data.Feed[0].Text != "Alerts paused - the session keeps counting") return 17;
+                window.Mute(false); if (window.muted || window.muteItem!.Text != "Pause alerts") return 18;
                 var test = new Session("thieving", 100); test.Line("[00:00:01] You pick the target's pocket.", 1);
                 if (!test.Estimated || test.Xp != 100 || Session.Rate(test.Xp, 60) != 6000) return 2;
                 test.Line("You gain 1,200 Thieving XP.", 2); test.Line("You receive: 4 x Gold charm.", 3); test.Line("1,002 coins have been added to your money pouch.", 4);

@@ -1,4 +1,4 @@
-# GameClientAnalyzer
+﻿# GameClientAnalyzer
 
 `ClientCapture` uses OCR and pixel analysis to interpret visible text and indicators in a window or recorded BMP frames. JSON profiles define which screen regions to inspect. `ClientAnalyzer` replays text snapshots offline.
 
@@ -57,13 +57,15 @@ dotnet publish desktop -c Release -o build\Windows
 .\build\Windows\ClientAnalyzer.Desktop.exe
 ```
 
-Keep the published folder together. Other machines need the .NET 11 Desktop Runtime and MSVC runtime. The app starts idle. Pick a profile and **Start session**, or use **Settings → Preview sample session** for a clearly labeled demonstration. Settings also accepts a recorded BMP directory. Replay uses simulated profile time and never sends alerts to Windows.
+Keep the published folder together. Other machines need the .NET 11 Desktop Runtime and MSVC runtime. The app starts idle. Pick a profile and **Start session**, or use **Settings â†’ Preview sample session** for a clearly labeled demonstration. Settings also accepts a recorded BMP directory. Replay uses simulated profile time and never sends alerts to Windows.
 
-- **Overview:** the 15-minute chart shows XP, coins, actions or drops per hour based on the preceding 60 seconds at each point. Before a full minute, rates use elapsed time after a ten-second warm-up. Summary cards use the whole session. XP comes from explicit English chat gains; when absent, an optional XP per successful action provides a labeled estimate. The thieving default assumes the profile’s Archaeology professor target. Clear or change it in Settings for another target. Explicit gains replace estimates, never add to them.
+- **Overview:** the 15-minute chart shows XP, coins, actions or drops per hour based on the preceding 60 seconds at each point. Before a full minute, rates use elapsed time after a ten-second warm-up. Summary cards use the whole session. XP comes from explicit English chat gains; when absent, an optional XP per successful action provides a labeled estimate. The thieving default assumes the profileâ€™s Archaeology professor target. Clear or change it in Settings for another target. Explicit gains replace estimates, never add to them.
 - **Loot ledger:** named chat drops, item quantities, rates and drops per kill. Backpack gain alerts are separate because a pixel change cannot identify the item. Coins are observed money-pouch additions, not profit or market valuation.
 - **Live signals:** active profile fields, XP goal progress and ETA, action pace, kills, deaths and stuns. **Event log** shows the latest 250 entries for the current session. OCR may miss or misread gains; a dash means no positive observation or insufficient time. Starting a new session resets totals.
 - **Game window:** minimizing the game pauses the session and restoring it resumes. If the game closes, the session waits for it to reopen. Windows notifications say when the window closes and when it is found again.
 - **Internet connection:** during a live session the dashboard pings two public addresses once a second. If neither answers for 3 seconds, it shows an "Internet connection lost" notification with sound. It also says whether the router or the Starlink dish (192.168.100.1) still answers. A silent notification appears when the connection is back. Live signals shows the connection status, delay, download traffic and drop count. Turn this off in Settings.
+- **One copy at a time:** starting Client Analyzer again brings the open dashboard to the front instead of opening a second copy, which would send every alert twice.
+- **Pause alerts** (Settings or the tray menu) stops notifications without ending the session; totals and the event log keep updating. Resume the same way.
 - **Minimize** leaves capture running in the Windows tray. Double-click the icon to restore or right-click for Stop and Exit. **Close** stops the capture process and exits. Important alerts use Windows shell notifications, with a 15-second per-rule cooldown. Configure foreground and routine alerts or send a test in Settings. Windows notification settings and Do Not Disturb apply. OCR and notification preferences persist under `%LOCALAPPDATA%\ClientAnalyzer`; recognized text is not saved by the dashboard.
 
 For an offline smoke test run `dotnet build\Windows\ClientAnalyzer.Desktop.dll --self-test build\preview.png`. It checks metrics, renders sample data, minimizes/restores, plays two generated frames and verifies capture shutdown. It does not send notifications or connect to a game.
@@ -88,7 +90,7 @@ Default output is tab-separated `line`, `state`, `alert` and optional `snapshot`
 
 ### Adding a game or activity
 
-Start with `profiles/demo/indicator.json`: it counts red pixels in a 4×4 corner and needs no OCR. For larger sets, put window defaults, anchored regions and shared rules in a base JSON file. Each activity uses `"extends": "../base.json"` relative to its file. Rules merge by name; set `"enabled": false` to disable one. Snapshot flags and fields map output names to `rule.key` state entries. See `rust/clientcore/src/profile.rs` for all 16 rule kinds and `include/clientcore.h` inside that crate for the C interface.
+Start with `profiles/demo/indicator.json`: it counts red pixels in a 4Ã—4 corner and needs no OCR. For larger sets, put window defaults, anchored regions and shared rules in a base JSON file. Each activity uses `"extends": "../base.json"` relative to its file. Rules merge by name; set `"enabled": false` to disable one. Snapshot flags and fields map output names to `rule.key` state entries. See `rust/clientcore/src/profile.rs` for all 16 rule kinds and `include/clientcore.h` inside that crate for the C interface.
 
 The RuneScape 3 set covers firemaking, fishing, thieving, woodcutting, Arch-Glacor, Giant Mole and Abyss Melee. Abyss Melee detects fighting from the gold XP drops above the player, because chat does not report those kills. It also warns about health and Desert Soles and shows when the Dragon halberd special is ready.
 
@@ -142,7 +144,7 @@ A full 4K client through `wgc` has a median of 7.9 ms. The first `wgc` grab cost
 
 - **Backpack occupancy:** each slot's colour spread. Empty slots measure 3-7 and occupied slots 30-70; the threshold is 8.
 - **Covered-slot guard:** compares each slot's side frame lines with the face just inside them. Clean slots measure 18-27 in shade and in sunlight; a hover tooltip pushes covered slots outside 8-34. If any slot is covered, the whole backpack read is dropped. Before this guard, a tooltip turned 3 items into 9.
-- **Stack ink:** counts the yellow stack-digit pixels in each slot. The test uses blue < 64 and red ≈ green; upstream's looser test also counted parchment icons, at about 600 px per slot.
+- **Stack ink:** counts the yellow stack-digit pixels in each slot. The test uses blue < 64 and red â‰ˆ green; upstream's looser test also counted parchment icons, at about 600 px per slot.
 - **Activity icon:** counts the orange progress-ring pixels at top centre. The icon is present at 290-520 px; the threshold is 200.
 
 The default layout is for a 3840x2036 client with Backpack docked left of Skills: a 4x7 grid at an 86x63 pitch. Override it with `--backpack`, `--grid` and `--icon`.

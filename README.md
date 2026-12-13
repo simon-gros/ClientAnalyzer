@@ -1,6 +1,6 @@
 # GameClientAnalyzer
 
-`ClientCapture` analyzes a window or recorded BMP frames using JSON profiles, pixel readers and optional OCR. The separate `ClientAnalyzer` executable replays text snapshots offline. Neither tool injects input or reads process memory.
+`ClientCapture` uses OCR and pixel analysis to interpret visible text and indicators in a window or recorded BMP frames. JSON profiles define which screen regions to inspect. `ClientAnalyzer` replays text snapshots offline.
 
 ## Purpose & scope
 
@@ -61,7 +61,7 @@ Keep the published folder together. Other machines need the .NET 11 Desktop Runt
 
 - **Overview:** cumulative 15-minute chart and whole-session rates after the first ten seconds. XP comes from explicit English chat gains; when absent, an optional XP per successful action provides a labeled estimate. The thieving default assumes the profile’s Archaeology professor target. Clear or change it in Settings for another target. Explicit gains replace estimates, never add to them.
 - **Loot ledger:** named chat drops, item quantities, rates and drops per kill. Backpack gain alerts are separate because a pixel change cannot identify the item. Coins are observed money-pouch additions, not profit or market valuation.
-- **Live signals:** active profile fields, XP goal progress and ETA, action pace, kills, deaths and stuns. **Event log** holds the latest 250 entries in memory. OCR may miss or misread gains; a dash means no positive observation or insufficient time. Starting a new session resets totals.
+- **Live signals:** active profile fields, XP goal progress and ETA, action pace, kills, deaths and stuns. **Event log** shows the latest 250 entries for the current session. OCR may miss or misread gains; a dash means no positive observation or insufficient time. Starting a new session resets totals.
 - **Minimize** leaves capture running in the Windows tray. Double-click the icon to restore or right-click for Stop and Exit. **Close** stops the capture process and exits. Important alerts use Windows shell notifications, with a 15-second per-rule cooldown. Configure foreground and routine alerts or send a test in Settings. Windows notification settings and Do Not Disturb apply. OCR and notification preferences persist under `%LOCALAPPDATA%\ClientAnalyzer`; recognized text is not saved by the dashboard.
 
 For an offline smoke test run `dotnet build\Windows\ClientAnalyzer.Desktop.dll --self-test build\preview.png`. It checks metrics, renders sample data, minimizes/restores, plays two generated frames and verifies capture shutdown. It does not send notifications or connect to a game.
@@ -102,7 +102,7 @@ The replay stops at the end of the stream.
 
 ## Window capture (Windows)
 
-`src/capture/` is a static library that copies pixels out of a game window. It is a C++ rebuild of screen-watcher's Linux capture layer. Capture is read-only: it sends no input and never opens the game process's memory.
+`src/capture/` is a static library that copies pixels out of a game window. It is a C++ rebuild of screen-watcher's Linux capture layer. Each profile selects the screen regions used for OCR and visual measurements.
 
 | backend | how | notes |
 |---|---|---|

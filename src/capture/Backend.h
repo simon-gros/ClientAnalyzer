@@ -1,7 +1,7 @@
 #pragma once
 // Capture backend interface - the Windows counterpart of screen-watcher's
 // `CaptureBackend`. Read-only: backends only copy pixels out of a window.
-// Nothing here sends input or touches the game process's memory.
+// OCR and pixel analysis use the resulting frames.
 
 #include <cstdint>
 #include <memory>

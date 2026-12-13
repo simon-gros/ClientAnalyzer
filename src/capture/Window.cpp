@@ -29,8 +29,7 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Only PROCESS_QUERY_LIMITED_INFORMATION: enough for the image name, no
-// access to the process's memory.
+// Look up the executable name solely to match the profile's window selector.
 std::string exeName(DWORD pid) {
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!p) return {};

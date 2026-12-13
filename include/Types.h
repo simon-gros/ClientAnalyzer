@@ -1,4 +1,5 @@
 #pragma once
 
-struct Vector2 { int x, y; };
+#include "common.h"
+
 enum class GameState { Loading, Playing, InventoryOpen };

@@ -1,0 +1,16 @@
+[package]
+name = "chatocr"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+debug = "line-tables-only"
+
+[dependencies]
+image = { version = "0.25", default-features = false }
+oar-ocr = { version = "0.11.2", features = ["auto-download", "directml"] }
+regex = "1.13.2"
+windows = { version = "0.101.0", features = ["Foundation", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization"] }

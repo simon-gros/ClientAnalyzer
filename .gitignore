@@ -1,2 +1,11 @@
 /build/
 /.vs/
+
+/rust/*/target/
+/bench/*.bmp
+/bench/*.png
+/bench/out/
+/bench/*.log
+/bench/*.out
+/bench/ocrs-target/
+

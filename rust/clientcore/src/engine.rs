@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::chat::{ChatLine, ChatReader};
 use crate::image::Image;
+use crate::layout::{ChatLocator, ChatVerdict, GridLocator};
 use crate::ocr_engine::OcrEngine;
 use crate::profile::{self, Profile, ReadMode};
 use crate::region::{Grid, Rect, resolve};
@@ -65,7 +66,14 @@ pub struct Engine {
     size_checked: bool,
     panel: crate::panel::Panel,
     health: HashMap<String, crate::health::Health>,
+    /// Panels followed when moved (region `locate`), and the box each
+    /// region was captured from this poll.
+    grid_locators: HashMap<String, GridLocator>,
+    chat_locators: HashMap<String, ChatLocator>,
+    used: HashMap<String, Rect>,
 }
+
+const SEARCH_PREFIX: &str = "__locate.";
 
 impl Engine {
     pub fn load(path: &Path, opts: &Options) -> Result<Self, String> {
@@ -141,13 +149,22 @@ impl Engine {
         }
 
         let readers = modes.iter().filter(|(_, m)| **m == ReadMode::Lines).map(|(k, _)| (k.clone(), ChatReader::default())).collect();
-        let grids = profile.regions.iter().filter_map(|(k, r)| r.grid.map(|g| (k.clone(), (g, r.slot_guard)))).collect();
+        let grids: HashMap<String, (Grid, bool)> = profile.regions.iter().filter_map(|(k, r)| r.grid.map(|g| (k.clone(), (g, r.slot_guard)))).collect();
+        let (mut grid_locators, mut chat_locators) = (HashMap::new(), HashMap::new());
+        for (name, mode) in &modes {
+            match profile.regions.get(name).and_then(|r| r.locate.as_deref()) {
+                None => {}
+                Some("grid") if grids.contains_key(name) => { grid_locators.insert(name.clone(), GridLocator::default()); }
+                Some("chat") if *mode == ReadMode::Lines => { chat_locators.insert(name.clone(), ChatLocator::default()); }
+                Some(other) => warnings.push(format!("region '{name}': locate '{other}' needs a grid (\"grid\") or line reading (\"chat\"); it stays at its profile position")),
+            }
+        }
         let alert_log = opts.state_dir.as_ref().map(|d| d.join("alerts.jsonl"));
         // Report effective, not merely configured, rule counts to the host.
         profile.rules.clone_from(&specs);
         let rules = specs.into_iter().map(Rule::new).collect();
         Ok(Self { profile, warnings, modes, ocr, readers, grids, rules, frames: HashMap::new(), alert_log, size_checked: false,
-            panel: Default::default(), health: HashMap::new() })
+            panel: Default::default(), health: HashMap::new(), grid_locators, chat_locators, used: HashMap::new() })
     }
 
     /// Regions to capture this poll for a client of `w` x `h`.
@@ -162,13 +179,27 @@ impl Engine {
                 }
             }
         }
-        self.modes.keys().filter_map(|name| {
-            let home = resolve(self.profile.regions.get(name)?, w, h);
+        let mut out = Vec::new();
+        self.used.clear();
+        for name in self.modes.keys() {
+            let Some(spec) = self.profile.regions.get(name) else { continue };
+            let home = resolve(spec, w, h);
             let rect = if self.profile.game == "runescape3" && name == "runemetrics" {
-                self.panel.region(w, h, home)?
+                let Some(r) = self.panel.region(w, h, home) else { continue };
+                r
+            } else if let Some(l) = self.grid_locators.get_mut(name) {
+                let r = l.rect(w, h, home);
+                if l.wants_search() {
+                    out.push((format!("{SEARCH_PREFIX}{name}"), Rect { x: 0, y: 0, w, h }));
+                }
+                r
+            } else if let Some(l) = self.chat_locators.get_mut(name) {
+                l.rect(w, h, home)
             } else { home };
-            Some((name.clone(), rect))
-        }).collect()
+            self.used.insert(name.clone(), rect);
+            out.push((name.clone(), rect));
+        }
+        out
     }
 
     pub fn set_frame(&mut self, region: &str, img: Image) {
@@ -179,6 +210,21 @@ impl Engine {
         let mut out = StepOutput::default();
         let mut lines: HashMap<String, Vec<ChatLine>> = HashMap::new();
         let mut texts: HashMap<String, String> = HashMap::new();
+        for (name, loc) in &mut self.grid_locators {
+            let Some((grid, _)) = self.grids.get(name) else { continue };
+            if let Some(full) = self.frames.remove(&format!("{SEARCH_PREFIX}{name}")) {
+                if let Some(used) = self.used.get(name) {
+                    loc.search(&full, grid, *used);
+                }
+                // The region frame came from the old box; read again next poll.
+                self.frames.remove(name);
+            } else if let Some(frame) = self.frames.get(name) {
+                if !loc.verify(frame, grid) {
+                    self.frames.remove(name);
+                }
+            }
+            out.state.insert(format!("layout.{name}"), loc.status.clone());
+        }
         for (region, mode) in &self.modes {
             if region == "runemetrics" && self.profile.game == "runescape3" {
                 out.state.insert("panel.status".into(), "Searching".into());
@@ -201,6 +247,19 @@ impl Engine {
             let (Some(img), Some(ocr)) = (self.frames.get(region), self.ocr.as_ref()) else { continue };
             match ocr.recognize(img) {
                 Ok(ocr_lines) if *mode == ReadMode::Lines => {
+                    if let (Some(loc), Some(used)) = (self.chat_locators.get_mut(region), self.used.get(region)) {
+                        let verdict = loc.observe(&ocr_lines, *used);
+                        out.state.insert(format!("layout.{region}"), loc.status.clone());
+                        match verdict {
+                            ChatVerdict::Use => {}
+                            ChatVerdict::Skip => continue,
+                            ChatVerdict::Moved => {
+                                // New box: lines coming into view are history, not events.
+                                self.readers.insert(region.clone(), ChatReader::default());
+                                continue;
+                            }
+                        }
+                    }
                     let fresh = self.readers.get_mut(region).map(|r| r.read(&ocr_lines)).unwrap_or_default();
                     out.lines.extend(fresh.iter().map(|l| (region.clone(), l.text.clone())));
                     lines.insert(region.clone(), fresh);

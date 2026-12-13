@@ -21,12 +21,15 @@
   "regions": {
     "chat_tail": {
       "anchor": "bottom-left", "dx": 5, "dy": -36, "w": 600, "h": 650,
+      "locate": "chat",
       "_note": "Most recent ~27 lines of All Chat. Verified on Windows: lines OCR'd 81/81 exactly; dy=-36 keeps the newest line whole and excludes the input bar (screen-watcher measurement, same offsets on Windows)."
     },
     "backpack": {
       "anchor": "bottom-right", "dx": -450, "dy": -106, "w": 360, "h": 470,
       "grid": { "x0": 11, "y0": 10, "cell_w": 86, "cell_h": 63, "cols": 4, "rows": 7 },
       "slot_guard": true,
+      "locate": "grid",
+      "_locate": "If the slot grid disappears for 10 polls, the whole window is searched for it and this region follows the backpack (about 80 ms per search on 3840x2036).",
       "_note": "Windows layout: 4x7 grid at an 86x63 pitch, measured from slot frame lines. slot_guard drops any read where a tooltip or interface hides a slot - a hover tooltip was measured turning 3 items into 9. Occupancy: empty slots 3-7 colour spread, occupied 30-70."
     },
     "activity_icon": {

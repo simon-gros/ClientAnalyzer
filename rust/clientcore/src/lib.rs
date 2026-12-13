@@ -9,6 +9,7 @@ pub mod chat;
 pub mod engine;
 pub mod ffi;
 mod health;
+pub mod layout;
 pub mod image;
 mod panel;
 mod legacy;

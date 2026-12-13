@@ -75,6 +75,10 @@ pub struct RegionSpec {
     /// Normally inferred from the rules that use it.
     #[serde(default)]
     pub read: Option<String>,
+    /// Follow the panel when the player moves it: "grid" (slot grid, needs
+    /// `grid`) or "chat" (timestamped lines, needs a line-read region).
+    #[serde(default)]
+    pub locate: Option<String>,
 }
 
 fn yes() -> bool {
@@ -109,7 +113,7 @@ mod tests {
     use super::*;
 
     fn reg(anchor: Anchor, dx: i32, dy: i32, w: i32, h: i32) -> RegionSpec {
-        RegionSpec { anchor, dx, dy, w, h, grid: None, slot_guard: false, calibrated: true, read: None }
+        RegionSpec { anchor, dx, dy, w, h, grid: None, slot_guard: false, calibrated: true, read: None, locate: None }
     }
 
     #[test]

@@ -211,6 +211,7 @@ mod tests {
             text: "XP XP/h ETA 120 400 24m".into(),
             top: 1.,
             height: 12.,
+            left: 0.,
             confidence: None,
         }];
         p.observe(&row, &mut s);

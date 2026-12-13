@@ -165,7 +165,7 @@ mod tests {
     use super::*;
 
     fn line(text: &str, top: f32) -> OcrLine {
-        OcrLine { text: text.into(), top, height: 18.0, confidence: None }
+        OcrLine { text: text.into(), top, height: 18.0, left: 0.0, confidence: None }
     }
 
     #[test]

@@ -95,7 +95,7 @@ impl PpOcr {
                     return None;
                 }
                 let (top, bottom) = (r.bounding_box.y_min(), r.bounding_box.y_max());
-                Some(OcrLine { text: text.to_string(), top, height: bottom - top, confidence: r.confidence })
+                Some(OcrLine { text: text.to_string(), top, height: bottom - top, left: r.bounding_box.x_min(), confidence: r.confidence })
             })
             .collect();
         lines.sort_by(|a, b| a.top.total_cmp(&b.top));

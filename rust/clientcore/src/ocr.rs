@@ -55,16 +55,17 @@ impl WinOcr {
         let mut lines = Vec::new();
         for line in result.Lines().map_err(|e| e.message())? {
             let text = line.Text().map_err(|e| e.message())?.to_string_lossy();
-            let (mut top, mut bottom) = (f32::MAX, f32::MIN);
+            let (mut top, mut bottom, mut left) = (f32::MAX, f32::MIN, f32::MAX);
             for word in line.Words().map_err(|e| e.message())? {
                 let r = word.BoundingRect().map_err(|e| e.message())?;
                 top = top.min(r.Y);
+                left = left.min(r.X);
                 bottom = bottom.max(r.Y + r.Height);
             }
             if top > bottom {
                 (top, bottom) = (0.0, 0.0);
             }
-            lines.push(OcrLine { text, top, height: bottom - top, confidence: None });
+            lines.push(OcrLine { text, top, height: bottom - top, left: if left == f32::MAX { 0.0 } else { left }, confidence: None });
         }
         lines.sort_by(|a, b| a.top.total_cmp(&b.top));
         Ok(lines)

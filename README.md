@@ -86,7 +86,9 @@ Default output is tab-separated `line`, `state`, `alert` and optional `snapshot`
 
 Start with `profiles/demo/indicator.json`: it counts red pixels in a 4×4 corner and needs no OCR. For larger sets, put window defaults, anchored regions and shared rules in a base JSON file. Each activity uses `"extends": "../base.json"` relative to its file. Rules merge by name; set `"enabled": false` to disable one. Snapshot flags and fields map output names to `rule.key` state entries. See `rust/clientcore/src/profile.rs` for all 16 rule kinds and `include/clientcore.h` inside that crate for the C interface.
 
-The RuneScape 3 set covers firemaking, fishing, thieving, woodcutting, Arch-Glacor and Giant Mole. Check `info` and compare regions against your own layout with `shot`. Rules depending on regions marked `calibrated: false` stay disabled by default; `--allow-uncalibrated 1` is for testing measurements, not a calibration fix. The older `read`, `chat` and `watch` commands remain available independently of profiles.
+The RuneScape 3 set covers firemaking, fishing, thieving, woodcutting, Arch-Glacor, Giant Mole and Abyss Melee. Abyss Melee detects fighting from the gold XP drops above the player, because chat does not report those kills. It also warns about health and Desert Soles and shows when the Dragon halberd special is ready.
+
+In the desktop app, profile alerts are Windows notifications. A rule with a `sound` plays the notification sound; a rule without one is silent. Check `info` and compare regions against your own layout with `shot`. Rules depending on regions marked `calibrated: false` stay disabled by default; `--allow-uncalibrated 1` is for testing measurements, not a calibration fix. The older `read`, `chat` and `watch` commands remain available independently of profiles.
 
 Run Rust tests from the repository root with `cargo test --release --locked --all-targets --manifest-path rust/clientcore/Cargo.toml`.
 

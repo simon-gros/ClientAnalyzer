@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Microsoft.Toolkit.Uwp.Notifications;
 using Forms = System.Windows.Forms;
 using Path = System.IO.Path;
 
@@ -127,7 +128,19 @@ public partial class Dashboard : Window
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
-    void Toast(string title, string body) => tray.ShowBalloonTip(7000, title.Length > 60 ? title[..60] : title, string.IsNullOrWhiteSpace(body) ? "Check the dashboard" : body[..Math.Min(body.Length, 245)], Forms.ToolTipIcon.Info);
+    // A Windows toast; silent ones are visual only. Falls back to a tray balloon
+    // (which always uses the system sound) if toasts are unavailable.
+    void Toast(string title, string body, bool silent = false, int timeoutMs = 8000)
+    {
+        title = title.Length > 60 ? title[..60] : title;
+        body = string.IsNullOrWhiteSpace(body) ? "Check the dashboard" : body[..Math.Min(body.Length, 245)];
+        try
+        {
+            new ToastContentBuilder().AddText(title).AddText(body).AddAudio(new ToastAudio { Silent = silent })
+                .Show(t => t.ExpirationTime = DateTimeOffset.Now.AddMilliseconds(Math.Max(timeoutMs, 4000)));
+        }
+        catch (Exception) { tray.ShowBalloonTip(Math.Max(timeoutMs, 4000), title, body, Forms.ToolTipIcon.Info); }
+    }
     void Navigate(int index)
     {
         page = index; Heading.Text = Pages[index];
@@ -223,9 +236,11 @@ public partial class Dashboard : Window
             if (f[1] == "item_gained") packSignals++;
             data.Alerts++; data.Add(elapsed, "Alert", f[2] + " · " + f[3]);
             if (replay == null && Notify.IsChecked == true && (!IsVisible || ForegroundAlerts.IsChecked == true) &&
-                (AllAlerts.IsChecked == true || Session.Important(f[1], f[4])) && (DateTime.UtcNow - sent.GetValueOrDefault(f[1])).TotalSeconds >= 15)
+                (AllAlerts.IsChecked == true || Session.Important(f[1], f[4])) && (DateTime.UtcNow - sent.GetValueOrDefault(f[1])).TotalSeconds >= 3)
             {
-                sent[f[1]] = DateTime.UtcNow; Toast(string.IsNullOrWhiteSpace(f[2]) ? f[1] : f[2], f[3]);
+                // Rule cooldowns live in the profile; this only drops duplicates. A rule without a sound is visual only.
+                sent[f[1]] = DateTime.UtcNow;
+                Toast(string.IsNullOrWhiteSpace(f[2]) ? f[1] : f[2], f[3], f.Length < 6 || string.IsNullOrWhiteSpace(f[5]), f.Length > 6 && int.TryParse(f[6], out var ms) ? ms : 8000);
             }
         }
     }

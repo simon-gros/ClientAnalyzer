@@ -129,7 +129,12 @@ pub struct RuleSpec {
     pub colour_lo: [u8; 3],
     pub colour_hi: [u8; 3],
     pub present_above: u32,
+    /// presence: more matching pixels than this means something else covers the
+    /// region (an open interface), so the poll counts as neither present nor absent. 0 = off.
+    pub present_below: u32,
     pub absent_seconds: f64,
+    /// presence: alert when the colour returns after an absence alert. Empty = off.
+    pub resume_message: String,
     pub corroborate_region: Option<String>,
     pub corroborate_pattern: Option<String>,
     // stack
@@ -195,7 +200,9 @@ impl Default for RuleSpec {
             colour_lo: [150, 80, 0],
             colour_hi: [255, 200, 90],
             present_above: 200,
+            present_below: 0,
             absent_seconds: 12.0,
+            resume_message: String::new(),
             corroborate_region: None,
             corroborate_pattern: None,
             stack_tolerance: 3,
@@ -362,7 +369,7 @@ struct RuleKeys {
     stop_seconds: (), require_items_region: (), require_items_above: (), maximum: (), warn_below: (), warn_at: (),
     warn_at_or_above: (), column: (), prime_on_start: (), confirm_readings: (), item: (), trip_pattern: (),
     out_pattern: (), out_message: (), warn_streak: (), min_blue: (), min_red: (), min_cover: (), out_below: (),
-    confirm_seconds: (), repeat_seconds: (), colour_lo: (), colour_hi: (), present_above: (), absent_seconds: (),
+    confirm_seconds: (), repeat_seconds: (), colour_lo: (), colour_hi: (), present_above: (), present_below: (), absent_seconds: (), resume_message: (),
     corroborate_region: (), corroborate_pattern: (), stack_tolerance: (), new_slot_only: (), step: (),
     milestone_message: (),
 }

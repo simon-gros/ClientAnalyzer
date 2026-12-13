@@ -1,0 +1,102 @@
+{
+  "extends": "../base.json",
+  "skill": "abyss-melee",
+  "profile_type": "combat",
+  "schema_version": 2,
+  "interval": 1.0,
+  "_profile_note": "Melee in the Abyss with a Dragon halberd: waves of creatures attack until they stop, the player eats Desert Soles (heal 1,450) to stay alive, and uses the halberd's Sweep special whenever adrenaline allows. Chat does NOT report kills, so fighting is detected from the pale-gold '+N xp' text that floats up from the player at screen centre. RuneMetrics XP is the slower backup and is shown on the dashboard. Measured 2026-12-13 on a 3840x2036 client: one 4m14s fight gave 115 XP drops (one every ~2.2s, never a gap over 20s); fights interrupted while finding a spot left 21-59s gaps. interval=1.0 because a drop stays inside the band for only ~1-2s.",
+  "regions": {
+    "xp_drops": {
+      "anchor": "center", "dx": 0, "dy": -503, "w": 400, "h": 730,
+      "_note": "Column above the player (who stands at screen centre) where '+N xp' scrolls upwards: x 1720-2120, y 150-880 on 3840x2036. Stops above the target tooltip and its yellow health number. MEASURED on 147 frames: drops 284-394 matching pixels (92 when half out of the band), scenery 0-24, open interfaces such as World Select 2,000+."
+    }
+  },
+  "rules": [
+    {
+      "name": "fight_stopped",
+      "kind": "presence",
+      "region": "xp_drops",
+      "item": "fighting",
+      "colour_lo": [200, 155, 85],
+      "colour_hi": [255, 210, 145],
+      "present_above": 60,
+      "present_below": 800,
+      "absent_seconds": 25,
+      "cooldown": 0,
+      "message": "Fight stopped",
+      "alert_body": "No XP drops for {gone:.0f}s - the creatures stopped attacking.",
+      "resume_message": "Fight resumed",
+      "urgency": "normal",
+      "timeout_ms": 8000,
+      "_note": "Pale gold (R 200-255, G 155-210, B 85-145) is the XP-drop text only: the yellow target squares and the tooltip's health number have almost no blue and fall outside it. present_below=800 treats a large gold area as an open interface (unknown) rather than as fighting. absent_seconds=25 clears the longest in-fight gap measured (20s) and the alert also fires 'Fight resumed' on the next drop. No sound for either: both are informational."
+    },
+    {
+      "name": "low_health",
+      "kind": "gauge",
+      "region": "vitals",
+      "maximum": 14449,
+      "warn_below": 30,
+      "confirm_readings": 2,
+      "cooldown": 20,
+      "message": "Health critical",
+      "item": "health",
+      "alert_body": "Life {current}/{maximum} ({percent}%). Eat a Desert Sole NOW.",
+      "sound": "dialog-error-serious",
+      "urgency": "critical",
+      "timeout_ms": 15000,
+      "_note": "maximum=14449 is THIS character's life total, read live from the vitals row ('9,987/14,449'). Change it when Constitution levels up - the gauge rejects readings whose total differs. confirm_readings=2 drops a single hitsplat-damaged OCR frame. 30% = 4,335 life points."
+    },
+    {
+      "name": "eat_now",
+      "kind": "gauge",
+      "region": "vitals",
+      "maximum": 14449,
+      "warn_below": 50,
+      "confirm_readings": 2,
+      "cooldown": 20,
+      "message": "Eat",
+      "item": "health",
+      "alert_body": "Life {current}/{maximum} ({percent}%). Eat a Desert Sole (+1,450).",
+      "sound": "message-attention",
+      "urgency": "normal",
+      "timeout_ms": 8000,
+      "_note": "Half health, before low_health. NOT at '1,450 missing' (12,999): measured live, health sat between 9,987 and 12,820 for most of a normal fight, so that threshold would fire almost continuously. Re-arms only after two readings back above 50%."
+    },
+    {
+      "name": "special_ready",
+      "kind": "percent",
+      "region": "vitals",
+      "warn_at_or_above": 30,
+      "confirm_readings": 1,
+      "cooldown": 3,
+      "message": "Sweep ready",
+      "item": "adrenaline",
+      "alert_body": "Adrenaline {percent}% - Dragon halberd special (Sweep) is ready.",
+      "urgency": "normal",
+      "timeout_ms": 4000,
+      "_note": "Dragon halberd Sweep costs 30% adrenaline (RS3 wiki). Fires once each time adrenaline reaches 30% and re-arms when it falls below (the special was used). No 'sound' key on purpose: the notification is visual only. With a ring of vigour the cost is 27% - set warn_at_or_above to 27."
+    },
+    {
+      "name": "food_low",
+      "kind": "item_count",
+      "region": "backpack",
+      "item": "Desert Soles",
+      "min_red": 50,
+      "min_cover": 0.12,
+      "warn_below": 3,
+      "out_below": 0,
+      "confirm_seconds": 3,
+      "cooldown": 60,
+      "message": "Food low",
+      "out_message": "Out of Desert Soles - leave the Abyss or bank.",
+      "sound": "dialog-warning",
+      "urgency": "normal",
+      "timeout_ms": 12000,
+      "_note": "Counts backpack slots whose bright pixels are clearly red-brown (a Desert Sole). MEASURED: a sole covers 19-20% of the inset slot with red-blue 90; an empty slot 0% - so min_cover 0.12 and min_red 50 separate them with margin. Warns at 3 left and again when none are left. The base backpack region's slot_guard skips any poll where a tooltip covers a slot - measured live, a covered pack otherwise read as 0-6 for a single frame. confirm_seconds=3 needs the low count to hold."
+    }
+  ],
+  "snapshot": {
+    "flags": [["Player", "window"], ["Fighting", "fight_stopped.present"]],
+    "fields": [["LifePoints", "low_health.current"], ["Adrenaline", "special_ready.percent"], ["DesertSoles", "food_low.count"]]
+  }
+}

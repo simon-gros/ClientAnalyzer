@@ -175,7 +175,7 @@ pub extern "C" fn cc_set_frame(h: *mut CcEngine, region: *const c_char, bgra: *c
 }
 
 /// Run one poll. Output lines:
-///   alert\t<rule>\t<title>\t<body>\t<urgency>\t<sound>
+///   alert\t<rule>\t<title>\t<body>\t<urgency>\t<sound>\t<timeout_ms>
 ///   line\t<region>\t<text>          (new OCR lines)
 ///   state\t<key>\t<value>
 ///   snapshot\t<ClientAnalyzer line>  (when the profile defines one)
@@ -192,12 +192,13 @@ pub extern "C" fn cc_step(h: *mut CcEngine, now: f64) -> i32 {
         cc.reported = cc.engine.warnings.len();
         for a in &s.alerts {
             o += &format!(
-                "alert\t{}\t{}\t{}\t{}\t{}\n",
+                "alert\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 clean(&a.rule),
                 clean(&a.title),
                 clean(&a.body),
                 a.urgency,
-                a.sound.as_deref().unwrap_or("")
+                clean(a.sound.as_deref().unwrap_or("")),
+                a.timeout_ms
             );
         }
         for (region, text) in &s.lines {

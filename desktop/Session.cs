@@ -28,7 +28,7 @@ internal sealed class Session(string profile, double xpPerAction)
         if (Feed.Count > 250) Feed.RemoveAt(250);
     }
     public static bool Important(string rule, string urgency) => urgency == "critical" ||
-        Match(rule, @"low_health|low_prayer|prayer_out|died|rare_drop|fire_spirit|level_up|out_of_supplies|food_gone|_stopped|stalled|_full|boss_defeated|nest|impling|caught_by_ice").Success;
+        Match(rule, @"low_health|eat_now|special_ready|food_low|low_prayer|prayer_out|died|rare_drop|fire_spirit|level_up|out_of_supplies|food_gone|_stopped|stalled|_full|boss_defeated|nest|impling|caught_by_ice").Success;
     public void Line(string raw, double now)
     {
         string s = Regex.Replace(raw.Trim(), @"^\[?\d{1,2}:\d\d:\d\d\]?\s*", "");

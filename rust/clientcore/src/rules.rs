@@ -72,6 +72,7 @@ struct State {
     pending_base: Vec<u32>,
     elapsed: i64,
     absent_since: Option<f64>,
+    last_poll: Option<f64>,
     total: i64,
     milestone: i64,
     last_match: Option<f64>,
@@ -416,14 +417,35 @@ impl Rule {
     fn presence(&mut self, p: &Poll, out: &mut BTreeMap<String, String>) -> Option<Alert> {
         let img = p.frames.get(&self.spec.region)?;
         let n = pixels::colour_pixels(img, self.spec.colour_lo, self.spec.colour_hi);
-        let present = n >= self.spec.present_above;
         self.put(out, "pixels", n);
-        self.put(out, "present", u8::from(present));
         let now = p.now;
+        let dt = self.st.last_poll.map_or(0.0, |t| (now - t).max(0.0));
+        self.st.last_poll = Some(now);
+        if self.spec.present_below > 0 && n > self.spec.present_below {
+            // Too much of the colour: an interface covers the region. Unknown,
+            // so the absence clock neither runs nor restarts.
+            self.put(out, "obscured", 1);
+            if let Some(since) = self.st.absent_since.as_mut() {
+                *since += dt;
+            }
+            return None;
+        }
+        let present = n >= self.spec.present_above;
+        self.put(out, "present", u8::from(present));
         if present {
+            let resumed = self.st.disarmed && !self.spec.resume_message.is_empty();
+            let gone = self.st.absent_since.map_or(0.0, |s| now - s);
             self.st.absent_since = None;
             self.st.last_activity = Some(now);
             self.st.disarmed = false;
+            if resumed {
+                let vals = Vals::from([("gone".into(), gone.into())]);
+                let msg = self.spec.resume_message.clone();
+                let mut a = self.fire(now, format!("Back after {gone:.0}s."), None, Some(""), vals);
+                a.rule = format!("{}.resumed", self.spec.name);
+                a.title = msg;
+                return Some(a);
+            }
             return None;
         }
         let corroborates = self.spec.corroborate_region.is_some() && self.re.corroborate.is_some();
@@ -1028,5 +1050,59 @@ mod tests {
         w.texts.insert("v".into(), "2,500/10,200".into());
         assert!(w.step(&mut r, 2.0).is_none(), "first low reading");
         assert!(w.step(&mut r, 3.0).is_some(), "confirmed");
+    }
+
+    /// A 10x10 frame with `gold` pixels of XP-drop colour, rest dark.
+    fn drops(gold: usize) -> Image {
+        let mut img = Image::new(10, 10);
+        for (i, px) in img.bgra.chunks_exact_mut(4).enumerate() {
+            px.copy_from_slice(if i < gold { &[115, 185, 235, 255] } else { &[20, 10, 60, 255] });
+        }
+        img
+    }
+
+    #[test]
+    fn presence_ignores_covering_interfaces_and_reports_resume() {
+        let mut r = Rule::new(spec(r#"{"name":"fight_stopped","kind":"presence","region":"xp",
+            "colour_lo":[200,155,85],"colour_hi":[255,210,145],"present_above":10,"present_below":60,
+            "absent_seconds":20,"cooldown":0,"resume_message":"Fight resumed",
+            "alert_body":"No XP drops for {gone:.0f}s."}"#));
+        let mut w = World::new();
+        w.frames.insert("xp".into(), drops(30));
+        assert!(w.step(&mut r, 0.0).is_none(), "XP drop seen");
+        w.frames.insert("xp".into(), drops(0));
+        assert!(w.step(&mut r, 1.0).is_none(), "absence starts");
+        w.frames.insert("xp".into(), drops(100));
+        for t in 2..=12 {
+            assert!(w.step(&mut r, t as f64).is_none(), "an open interface is not activity or absence");
+        }
+        w.frames.insert("xp".into(), drops(0));
+        assert!(w.step(&mut r, 31.0).is_none(), "the 11 covered seconds do not count towards the 20s");
+        let a = w.step(&mut r, 32.0).unwrap();
+        assert_eq!((a.rule.as_str(), a.body.as_str()), ("fight_stopped", "No XP drops for 20s."));
+        assert!(w.step(&mut r, 60.0).is_none(), "one alert per stop");
+        w.frames.insert("xp".into(), drops(30));
+        let a = w.step(&mut r, 61.0).unwrap();
+        assert_eq!((a.rule.as_str(), a.title.as_str()), ("fight_stopped.resumed", "Fight resumed"));
+        assert!(w.step(&mut r, 62.0).is_none(), "resume reported once");
+    }
+
+    #[test]
+    fn vitals_row_gives_life_and_adrenaline() {
+        let row = "12,228/14,449 24% 0/780 60/60";
+        assert_eq!(parse_gauge(row, 14_449, None), Some((12_228, 14_449)));
+        assert_eq!(parse_percent(row), Some(24));
+        let mut r = Rule::new(spec(r#"{"name":"special_ready","kind":"percent","region":"v",
+            "warn_at_or_above":30,"confirm_readings":1,"cooldown":0}"#));
+        let mut w = World::new();
+        w.texts.insert("v".into(), row.into());
+        assert!(w.step(&mut r, 0.0).is_none());
+        w.texts.insert("v".into(), "12,228/14,449 31% 0/780 60/60".into());
+        assert!(w.step(&mut r, 1.0).is_some(), "enough for Sweep");
+        assert!(w.step(&mut r, 2.0).is_none(), "once until the special is used");
+        w.texts.insert("v".into(), "12,228/14,449 1% 0/780 60/60".into());
+        w.step(&mut r, 3.0);
+        w.texts.insert("v".into(), "12,228/14,449 30% 0/780 60/60".into());
+        assert!(w.step(&mut r, 9.0).is_some(), "ready again");
     }
 }

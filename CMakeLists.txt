@@ -34,37 +34,37 @@ add_library(readers STATIC
     src/readers/Readers.h src/readers/Readers.cpp)
 target_link_libraries(readers PUBLIC capture)
 
-# --- chat OCR (Rust, rust/chatocr) -----------------------------------------
-# A DLL with a C ABI (chatocr.h), built by Cargo in the crate's own target
+# --- chat OCR (Rust, rust/clientcore) -----------------------------------------
+# A DLL with a C ABI (clientcore.h), built by Cargo in the crate's own target
 # directory. Corrosion was tried first, but it nests Cargo output under the
 # CMake build tree, which pushed a dependency's .rlib path past link.exe's
 # 260-character limit in this checkout (LNK1104). Always the release
 # profile: debug ONNX Runtime inference is unusably slow.
 find_program(CARGO cargo REQUIRED HINTS "$ENV{USERPROFILE}/.cargo/bin")
-set(CHATOCR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust/chatocr)
-set(CHATOCR_OUT ${CHATOCR_DIR}/target/release)
-add_custom_target(chatocr_cargo
-    COMMAND ${CARGO} build --release --lib --manifest-path ${CHATOCR_DIR}/Cargo.toml
-    WORKING_DIRECTORY ${CHATOCR_DIR}
-    BYPRODUCTS ${CHATOCR_OUT}/chatocr.dll ${CHATOCR_OUT}/chatocr.dll.lib
+set(CLIENTCORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust/clientcore)
+set(CLIENTCORE_OUT ${CLIENTCORE_DIR}/target/release)
+add_custom_target(clientcore_cargo
+    COMMAND ${CARGO} build --locked --release --lib --manifest-path ${CLIENTCORE_DIR}/Cargo.toml
+    WORKING_DIRECTORY ${CLIENTCORE_DIR}
+    BYPRODUCTS ${CLIENTCORE_OUT}/clientcore.dll ${CLIENTCORE_OUT}/clientcore.dll.lib
     USES_TERMINAL VERBATIM)
-add_library(chatocr SHARED IMPORTED GLOBAL)
-set_target_properties(chatocr PROPERTIES
-    IMPORTED_LOCATION ${CHATOCR_OUT}/chatocr.dll
-    IMPORTED_IMPLIB ${CHATOCR_OUT}/chatocr.dll.lib
-    INTERFACE_INCLUDE_DIRECTORIES ${CHATOCR_DIR}/include)
+add_library(clientcore SHARED IMPORTED GLOBAL)
+set_target_properties(clientcore PROPERTIES
+    IMPORTED_LOCATION ${CLIENTCORE_OUT}/clientcore.dll
+    IMPORTED_IMPLIB ${CLIENTCORE_OUT}/clientcore.dll.lib
+    INTERFACE_INCLUDE_DIRECTORIES ${CLIENTCORE_DIR}/include)
 
 add_library(chat STATIC src/chat/ChatOcr.h src/chat/ChatOcr.cpp)
 target_include_directories(chat PUBLIC src)
-target_link_libraries(chat PUBLIC readers chatocr)
-add_dependencies(chat chatocr_cargo)
+target_link_libraries(chat PUBLIC readers clientcore)
+add_dependencies(chat clientcore_cargo)
 
 add_executable(ClientCapture tools/ClientCapture.cpp)
 target_link_libraries(ClientCapture PRIVATE capture readers chat)
-# Runtime DLLs next to the exe: chatocr.dll, plus DirectML.dll, which ONNX
+# Runtime DLLs next to the exe: clientcore.dll, plus DirectML.dll, which ONNX
 # Runtime's build places beside it (as a link; copy follows it).
 add_custom_command(TARGET ClientCapture POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CHATOCR_OUT}/chatocr.dll ${CHATOCR_OUT}/DirectML.dll
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CLIENTCORE_OUT}/clientcore.dll ${CLIENTCORE_OUT}/DirectML.dll
             $<TARGET_FILE_DIR:ClientCapture>
     VERBATIM)
 
@@ -89,4 +89,9 @@ if(BUILD_TESTING)
     add_executable(ReaderTests tests/ReaderTests.cpp)
     target_link_libraries(ReaderTests PRIVATE readers)
     add_test(NAME pixel_readers COMMAND ReaderTests)
+    foreach(activity skills/firemaking skills/fishing skills/thieving skills/woodcutting bosses/arch-glacor bosses/giant-mole)
+        get_filename_component(label ${activity} NAME)
+        add_test(NAME profile_${label} COMMAND ClientCapture info --ocr winocr
+                 --profile ${CMAKE_CURRENT_SOURCE_DIR}/profiles/runescape3/${activity}.json)
+    endforeach()
 endif()

@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use chatocr::image::Image;
-use chatocr::ppocr::{Device, PpOcr, Size};
+use clientcore::image::Image;
+use clientcore::ppocr::{Device, PpOcr, Size};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

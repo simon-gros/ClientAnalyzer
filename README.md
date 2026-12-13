@@ -1,6 +1,6 @@
 # GameClientAnalyzer
 
-GameClientAnalyzer is a **C++23 educational utility** for studying game state through text snapshots. Run the built-in demo or stream one snapshot per line to the `ClientAnalyzer` executable. It runs locally and works offline.
+`ClientCapture` analyzes a window or recorded BMP frames using JSON profiles, pixel readers and optional OCR. The separate `ClientAnalyzer` executable replays text snapshots offline. Neither tool injects input or reads process memory.
 
 ## Purpose & scope
 
@@ -47,6 +47,30 @@ ctest -C Release --output-on-failure
 ```
 
 From `build`, run `.\Release\ClientAnalyzer.exe` with Visual Studio or `./ClientAnalyzer` with a single-configuration Unix build.
+
+## Profile analysis
+
+From the repository root after building on Windows:
+
+```powershell
+$tool = '.\build\Release\ClientCapture.exe'
+$p = 'profiles\runescape3\skills\thieving.json'
+& $tool info --profile $p --ocr winocr
+& $tool analyze --profile $p --backend replay:frames --ocr winocr
+& $tool analyze --profile $p --count 10 --output snapshot | .\build\Release\ClientAnalyzer.exe --stdin
+```
+
+`info` loads the engine without opening a game window. It reports the rule count (total, active), required regions and warnings. Default RS3 OCR uses PP-OCRv6 Medium and may download models on first use; `--ocr winocr` selects Windows OCR. If OCR fails, independent pixel rules continue. `analyze` uses the profile's window query unless overridden with `--exe`, `--class` or `--title`. Replay advances one BMP per poll using the profile interval or `--interval-ms` as simulated time, without sleeping.
+
+Default output is tab-separated `line`, `state`, `alert` and optional `snapshot` records. Warnings and errors go to stderr. `--output snapshot` is for profiles with a `snapshot` section (thieving and the indicator demo). `--state-dir DIR` optionally appends alerts to `alerts.jsonl`; it may include recognized text. No desktop notifications or sounds are dispatched.
+
+### Adding a game or activity
+
+Start with `profiles/demo/indicator.json`: it counts red pixels in a 4×4 corner and needs no OCR. For larger sets, put window defaults, anchored regions and shared rules in a base JSON file. Each activity uses `"extends": "../base.json"` relative to its file. Rules merge by name; set `"enabled": false` to disable one. Snapshot flags and fields map output names to `rule.key` state entries. See `rust/clientcore/src/profile.rs` for all 16 rule kinds and `include/clientcore.h` inside that crate for the C interface.
+
+The RuneScape 3 set covers firemaking, fishing, thieving, woodcutting, Arch-Glacor and Giant Mole. Check `info` and compare regions against your own layout with `shot`. Rules depending on regions marked `calibrated: false` stay disabled by default; `--allow-uncalibrated 1` is for testing measurements, not a calibration fix. The older `read`, `chat` and `watch` commands remain available independently of profiles.
+
+Run Rust tests from the repository root with `cargo test --release --locked --all-targets --manifest-path rust/clientcore/Cargo.toml`.
 
 ## Replay a stream
 
@@ -109,7 +133,7 @@ The default layout is for a 3840x2036 client with Backpack docked left of Skills
 
 ## Chat OCR (Rust)
 
-`rust/chatocr` is a Rust DLL with a C ABI (`include/chatocr_ffi.h`). It runs OCR on the chat region, reports each new line once, and keeps thieving totals. `src/chat/ChatOcr` wraps it for C++. CMake builds it with Cargo, always in the release profile, and copies `chatocr.dll` and `DirectML.dll` next to `ClientCapture.exe`. The build needs Rust and Cargo installed.
+`rust/clientcore` is a Rust DLL with a C ABI (`include/chatocr_ffi.h`). It runs OCR on the chat region, reports each new line once, and keeps thieving totals. `src/chat/ChatOcr` wraps it for C++. CMake builds it with Cargo, always in the release profile, and copies `clientcore.dll` and `DirectML.dll` next to `ClientCapture.exe`. The build needs Rust and Cargo installed.
 
 - **Engine:** PP-OCRv6 Medium (PaddleOCR, through `oar-ocr`/ONNX Runtime) on the GPU via DirectML, falling back to the CPU. On 81 hand-checked chat lines it read 81/81 exactly in 171-204 ms per frame. The built-in Windows OCR scored 5.2% CER, mostly from losing the blue timestamps; see `bench/README.md`. The models download on first use.
 - **Dedup:** a line counts as new by its timestamp plus normalised text. The count on screen matters, so two identical coin lines in the same second both count. The first poll only primes on the existing scrollback, and the half-scrolled top line is skipped.

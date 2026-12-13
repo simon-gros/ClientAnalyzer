@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use chatocr::image::Image;
-use chatocr::ocr::WinOcr;
+use clientcore::image::Image;
+use clientcore::ocr::WinOcr;
 
 fn prep(variant: &str, img: &Image) -> Image {
     match variant {

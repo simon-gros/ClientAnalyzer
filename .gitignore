@@ -9,3 +9,5 @@
 /bench/*.out
 /bench/ocrs-target/
 
+# Local profile alert logs may contain recognized text.
+alerts.jsonl

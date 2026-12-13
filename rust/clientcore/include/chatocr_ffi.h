@@ -1,5 +1,5 @@
 /* chatocr - RS3 chat OCR, deduplication and thieving events (Rust, C ABI).
- * Keep in sync with rust/chatocr/src/ffi.rs. */
+ * Keep in sync with rust/clientcore/src/legacy.rs. */
 #pragma once
 
 #include <stddef.h>

@@ -9,7 +9,7 @@
 //   ClientCapture record  [--backend B] [query] --out DIR [--interval-ms 1000] [--count 10]
 //   ClientCapture chat    [--backend B] [query] [--chat ENGINE] [--device gpu|cpu] [--interval-ms 1000] [--count N]
 //
-// Chat OCR (Rust, rust/chatocr) runs in `watch` and `chat`: --chat
+// Chat OCR (Rust, rust/clientcore) runs in `watch` and `chat`: --chat
 // ppocr-medium (default) | ppocr-small | ppocr-tiny | winocr | off.
 //
 // `watch` prints one ClientAnalyzer snapshot line per poll, so it can be
@@ -27,6 +27,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <sstream>
+#include <clientcore.h>
 #include <print>
 #include <string>
 #include <string_view>
@@ -70,6 +72,9 @@ std::expected<Args, std::string> parseArgs(int argc, char** argv) {
 void usage() {
     std::println(stderr,
                  "usage:\n"
+                 "  ClientCapture info --profile FILE [--ocr ENGINE] [--device gpu|cpu]\n"
+                 "  ClientCapture analyze --profile FILE [--backend B] [--count N] [--interval-ms N]\n"
+                 "                        [--output snapshot] [--state-dir DIR] [--allow-uncalibrated 1]\n"
                  "  ClientCapture backends\n"
                  "  ClientCapture windows [--exe X] [--class C] [--title T]\n"
                  "  ClientCapture shot  [--backend wgc|gdi|screen|replay:<dir>] [--exe X] [--class C] [--title T]\n"
@@ -381,6 +386,81 @@ int cmdWatch(const Args& a) {
     return 0;
 }
 
+// The profile owns window defaults and region geometry. Replay and live
+// capture feed exactly the same engine, one complete poll at a time.
+int cmdProfile(Args a) {
+    auto fail = [](const std::string& msg) { std::println(stderr, "error: {}", msg); return 1; };
+    if (a.get("profile").empty()) return fail("expected --profile FILE");
+    std::string options;
+    for (auto key : {"ocr", "device", "allow-uncalibrated", "state-dir"}) {
+        if (auto value = a.get(key); !value.empty()) {
+            if (value.contains(';')) return fail("semicolon in profile option");
+            std::string name(key);
+            std::replace(name.begin(), name.end(), '-', '_');
+            options += name + '=' + value + ';';
+        }
+    }
+    char err[1024]{};
+    std::unique_ptr<CcEngine, decltype(&cc_close)> engine(
+        cc_open(a.get("profile").c_str(), options.c_str(), err, sizeof err), cc_close);
+    auto* h = engine.get();
+    if (!h) return fail(err);
+    auto text = [h](auto fn) {
+        std::string s(fn(h, nullptr, 0) + 1, '\0');
+        s.resize(fn(h, s.data(), s.size()));
+        return s;
+    };
+    if (cc_info(h)) return fail(text(cc_error));
+    auto info = text(cc_output);
+    if (a.command == "info") { std::print("{}", info); return 0; }
+    std::istringstream meta(info);
+    int delay = 1000;
+    for (std::string line; std::getline(meta, line);) {
+        auto split = line.find('\t');
+        auto key = line.substr(0, split), value = line.substr(split + 1);
+        if (key == "exe" || key == "class" || key == "title") a.opts.try_emplace(key, value);
+        if (key == "interval") delay = static_cast<int>(std::stod(value) * 1000 + 0.5);
+        if (key == "warning") std::println(stderr, "{}", line);
+    }
+    auto interval = intOpt(a, "interval-ms", delay), count = intOpt(a, "count", 0);
+    if (!interval || !count) return fail(!interval ? interval.error() : count.error());
+    auto t = openTarget(a, true);
+    if (!t) return fail(t.error());
+    auto* replay = dynamic_cast<ReplayBackend*>(t->backend.get());
+    for (int i = 0; !*count || i < *count; ++i) {
+        auto size = t->backend->clientSize(t->handle);
+        if (!size) return fail(size.error());
+        if (cc_regions(h, size->w, size->h)) return fail(text(cc_error));
+        std::istringstream boxes(text(cc_output));
+        for (std::string row; std::getline(boxes, row);) {
+            std::istringstream fields(row);
+            std::string name;
+            Box b;
+            if (!std::getline(fields, name, '\t') || !(fields >> b.x >> b.y >> b.w >> b.h))
+                return fail("invalid profile region");
+            auto frame = t->backend->grab(t->handle, b);
+            if (!frame) return fail(name + ": " + frame.error());
+            if (cc_set_frame(h, name.c_str(), frame->bgra.data(), frame->width, frame->height,
+                             static_cast<size_t>(frame->width) * 4)) return fail(text(cc_error));
+        }
+        if (cc_step(h, replay ? i * (*interval / 1000.0) : nowSeconds())) return fail(text(cc_error));
+        std::istringstream results(text(cc_output));
+        bool failed = false;
+        for (std::string row; std::getline(results, row);) {
+            failed |= row.starts_with("error\t");
+            if (row.starts_with("error\t") || row.starts_with("warning\t")) std::println(stderr, "{}", row);
+            else if (a.get("output") != "snapshot") std::println("{}", row);
+            else if (row.starts_with("snapshot\t")) std::println("{}", row.substr(9));
+        }
+        std::fflush(stdout);
+        if (failed) return 1;
+        if (*count && i + 1 == *count) break;
+        if (replay) { if (!replay->advance()) break; }
+        else std::this_thread::sleep_for(std::chrono::milliseconds(*interval));
+    }
+    return 0;
+}
+
 int cmdRecord(const Args& a) {
     const auto out = a.get("out");
     auto interval = intOpt(a, "interval-ms", 1000);
@@ -411,6 +491,7 @@ int main(int argc, char** argv) {
 #endif
     auto args = parseArgs(argc, argv);
     if (!args) { std::println(stderr, "error: {}", args.error()); usage(); return 2; }
+    if (args->command == "info" || args->command == "analyze") return cmdProfile(*args);
     if (args->command == "backends") return cmdBackends();
     if (args->command == "windows") return cmdWindows(*args);
     if (args->command == "shot") return cmdShot(*args);

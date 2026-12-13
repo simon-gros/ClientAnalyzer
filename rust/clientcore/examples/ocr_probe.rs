@@ -2,8 +2,8 @@
 //!   cargo run --release --example ocr_probe -- path\to\chat.bmp
 use std::time::Instant;
 
-use chatocr::image::Image;
-use chatocr::ocr::WinOcr;
+use clientcore::image::Image;
+use clientcore::ocr::WinOcr;
 
 fn read_bmp(path: &str) -> Image {
     let bytes = std::fs::read(path).expect("read bmp");

@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "game": "demo",
+  "name": "indicator",
+  "window": {"title": "Indicator demo"},
+  "regions": {"lamp": {"anchor": "top-left", "dx": 0, "dy": 0, "w": 4, "h": 4}},
+  "rules": [{
+    "name": "light", "kind": "presence", "region": "lamp",
+    "colour_lo": [200, 0, 0], "colour_hi": [255, 40, 40],
+    "present_above": 8, "absent_seconds": 5, "message": "Light off"
+  }],
+  "snapshot": {"flags": [["Player", "window"], ["Lit", "light.present"]], "fields": [["Pixels", "light.pixels"]]}
+}

@@ -1,5 +1,5 @@
 #pragma once
-// RAII wrapper over the Rust chatocr library (rust/chatocr, C ABI in
+// RAII wrapper over the Rust clientcore library (rust/clientcore, C ABI in
 // chatocr_ffi.h): OCR of the chat region, line dedup, thieving events.
 
 #include <string>

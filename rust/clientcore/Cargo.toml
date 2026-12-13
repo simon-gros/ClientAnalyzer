@@ -1,5 +1,5 @@
 [package]
-name = "chatocr"
+name = "clientcore"
 version = "0.1.0"
 edition = "2024"
 
@@ -13,4 +13,6 @@ debug = "line-tables-only"
 image = { version = "0.25", default-features = false }
 oar-ocr = { version = "0.11.2", features = ["auto-download", "directml"] }
 regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 windows = { version = "0.101.0", features = ["Foundation", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization"] }

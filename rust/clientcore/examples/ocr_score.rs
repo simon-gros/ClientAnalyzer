@@ -9,7 +9,7 @@
 //! clipped by the panel edge; only that prefix is scored.
 use std::path::Path;
 
-use chatocr::text::levenshtein;
+use clientcore::text::levenshtein;
 
 fn norm(s: &str) -> Vec<char> {
     s.chars().filter(|c| !c.is_whitespace()).map(|c| match c {

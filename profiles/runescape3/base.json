@@ -1,0 +1,87 @@
+{
+  "_about": "Shared RuneScape 3 settings for every skill, boss and quest profile in this folder. A profile names this file with \"extends\"; its regions and rules then merge over these (rules by name - override single keys, or set \"enabled\": false).",
+  "schema_version": 2,
+  "game": "runescape3",
+  "window": {
+    "exe": "rs2client.exe",
+    "class": "JagWindow",
+    "_comment": "RS3 NXT client on Windows. The exe name survives title changes and skips launcher windows."
+  },
+  "fingerprint": {
+    "client_size": [3840, 2036],
+    "last_validated": "2026-12-13, Windows 11, RS3 NXT, default interface scaling; Backpack docked left of Skills, Metrics panel top-left, chat bottom-left.",
+    "_note": "Regions marked \"calibrated\": false still carry screen-watcher's Linux offsets (3840x2058 at 1.75 scale, different panel arrangement). Rules on them stay off until each is measured here with `ClientCapture shot --region ...` and the flag removed."
+  },
+  "interval": 1.5,
+  "ocr": {
+    "engine": "ppocr-medium",
+    "device": "gpu",
+    "_note": "PP-OCRv6 Medium read 81/81 hand-checked chat lines exactly at ~170-200 ms on the GPU (bench/README.md)."
+  },
+  "regions": {
+    "chat_tail": {
+      "anchor": "bottom-left", "dx": 5, "dy": -36, "w": 600, "h": 650,
+      "_note": "Most recent ~27 lines of All Chat. Verified on Windows: lines OCR'd 81/81 exactly; dy=-36 keeps the newest line whole and excludes the input bar (screen-watcher measurement, same offsets on Windows)."
+    },
+    "backpack": {
+      "anchor": "bottom-right", "dx": -450, "dy": -106, "w": 360, "h": 470,
+      "grid": { "x0": 11, "y0": 10, "cell_w": 86, "cell_h": 63, "cols": 4, "rows": 7 },
+      "slot_guard": true,
+      "_note": "Windows layout: 4x7 grid at an 86x63 pitch, measured from slot frame lines. slot_guard drops any read where a tooltip or interface hides a slot - a hover tooltip was measured turning 3 items into 9. Occupancy: empty slots 3-7 colour spread, occupied 30-70."
+    },
+    "activity_icon": {
+      "anchor": "top-center", "dx": 0, "dy": 4, "w": 110, "h": 92,
+      "_note": "Skill icon with an orange progress ring shown while XP is gained. Windows: 290-520 ring pixels when present."
+    },
+    "session_timer": {
+      "anchor": "top-left", "dx": 340, "dy": 668, "w": 140, "h": 44,
+      "_note": "Metrics panel elapsed timer (hh:mm:ss), Windows layout."
+    },
+    "metrics_xp": {
+      "anchor": "top-left", "dx": 55, "dy": 85, "w": 470, "h": 100,
+      "_note": "Metrics panel XP and XP/h rows, Windows layout."
+    },
+    "gold_row": {
+      "anchor": "top-left", "dx": 55, "dy": 234, "w": 470, "h": 36,
+      "_note": "Metrics panel Gain / Drops / GP/h numbers, Windows layout."
+    },
+    "vitals": {
+      "anchor": "bottom-center", "dx": -26, "dy": -193, "w": 880, "h": 50,
+      "_note": "Action-bar readouts: life points, adrenaline %, prayer, summoning. Windows layout, measured from a downscaled view (+/-3 px)."
+    },
+    "orbs": {
+      "anchor": "bottom-center", "dx": -26, "dy": -193, "w": 880, "h": 50,
+      "_note": "Same readouts as vitals; screen-watcher's skill profiles call them orbs."
+    },
+    "boss_health": {
+      "anchor": "top-center", "dx": -180, "dy": 100, "w": 660, "h": 70,
+      "calibrated": false,
+      "_note": "Linux offsets from screen-watcher; not yet measured on Windows."
+    },
+    "kill_timer": {
+      "anchor": "top-center", "dx": -920, "dy": 0, "w": 200, "h": 60,
+      "calibrated": false,
+      "_note": "Linux offsets from screen-watcher; not yet measured on Windows."
+    },
+    "metrics_panel": {
+      "anchor": "top-left", "dx": 0, "dy": 90, "w": 520, "h": 290,
+      "calibrated": false,
+      "_note": "Linux offsets from screen-watcher; on Windows the panel starts at the top-left corner, re-measure before use."
+    }
+  },
+  "rules": [
+    {
+      "name": "level_up",
+      "kind": "ocr",
+      "region": "chat_tail",
+      "pattern": "advanced\\s+(an?|\\d+)\\s+\\w+\\s+[lI1|\\[]eve[lI1|]s?|you'?(ve|r)?\\s*(have\\s+)?reached [lI1|\\[]eve[lI1|] \\d+|(\\w+ )?[lI1|\\[]eve[lI1|] is now \\d+|now a?\\s*combat [lI1|\\[]eve[lI1|] \\d+",
+      "cooldown": 60,
+      "message": "Level up",
+      "alert_body": "{line}",
+      "sound": "outcome-success",
+      "urgency": "normal",
+      "timeout_ms": 15000,
+      "_note": "Shared by every activity: any skill level-up, plus the overall combat level changing. From screen-watcher, including its OCR tolerance for a damaged lowercase l."
+    }
+  ]
+}

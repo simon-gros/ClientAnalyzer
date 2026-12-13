@@ -11,7 +11,7 @@ The data is three 600x650 captures of the chat region (`bottom-left,5,-36,600,65
 
 ## Scoring
 
-The scorer is `rust/chatocr/examples/ocr_score.rs`.
+The scorer is `rust/clientcore/examples/ocr_score.rs`.
 
 - Lines are aligned in order. Extra OCR lines cost nothing, which covers the half-scrolled top line. A missing line costs its full length.
 - Spaces are ignored because the parser normalises them.
@@ -45,7 +45,7 @@ Latency is the median of 5 runs after warm-up, measured in-process, per 600x650 
 ## Reproduce
 
 ```powershell
-cd rust\chatocr
+cd rust\clientcore
 cargo build --release --examples
 foreach($s in 'tiny','small','medium'){ foreach($d in 'cpu','gpu'){
   .\target\release\examples\ppocr_bench.exe $s $d "..\..\bench\out\lib-$s-$d" ..\..\bench\chat01.bmp ..\..\bench\chat02.bmp ..\..\bench\chat03.bmp } }

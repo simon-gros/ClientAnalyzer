@@ -20,8 +20,8 @@ public partial class Dashboard : Window
 {
     const string Mint = "#65E7C3", Muted = "#99ACC3", White = "#F2F6FB", Blue = "#86B7FF", Gold = "#FFCA7A", Lilac = "#C2A4FF";
     static readonly string[] Colors = [Mint, Gold, Blue, Lilac];
-    static readonly string[] Pages = ["Overview", "Loot ledger", "Live signals", "Event log", "Settings"];
-    static readonly string[] Icons = ["\uE80F", "\uE7B8", "\uE9D9", "\uE81C", "\uE713"];
+    static readonly string[] Pages = ["Overview", "Loot ledger", "Live signals", "Event log", "Efficiency", "Settings"];
+    static readonly string[] Icons = ["\uE80F", "\uE7B8", "\uE9D9", "\uE81C", "\uE9D2", "\uE713"];
     static readonly string Root = AppContext.BaseDirectory;
     readonly string[] files = Directory.GetFiles(Path.Combine(Root, "profiles", "runescape3"), "*.json", SearchOption.AllDirectories).Where(p => Path.GetFileName(p) != "base.json").OrderBy(p => p).ToArray();
     readonly Forms.NotifyIcon tray = new();
@@ -59,6 +59,7 @@ public partial class Dashboard : Window
             Notify.IsChecked = prefs.GetProperty("notifications").GetBoolean();
             ForegroundAlerts.IsChecked = prefs.GetProperty("foreground").GetBoolean();
             AllAlerts.IsChecked = prefs.GetProperty("all").GetBoolean();
+            SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
         }
         catch (Exception e) { Warn("Could not load preferences: " + e.Message); }
@@ -68,7 +69,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -81,6 +82,7 @@ public partial class Dashboard : Window
     string Rate(double n) => Num(Session.Rate(n, elapsed));
     public Dashboard(bool testing = false)
     {
+        smokeTest = testing;
         InitializeComponent();
         for (int i = 0; i < Pages.Length; i++)
         {
@@ -121,6 +123,7 @@ public partial class Dashboard : Window
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
         timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); if (IsVisible) Refresh(); } };
+        SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
@@ -130,13 +133,14 @@ public partial class Dashboard : Window
         page = index; Heading.Text = Pages[index];
         foreach (Button b in Menu.Children) { bool active = (int)b.Tag == index; b.Background = B(active ? "#1A393A" : "Transparent"); b.Foreground = B(active ? Mint : Muted); }
         Home.Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Detail.Visibility = page is 1 or 2 or 3 ? Visibility.Visible : Visibility.Collapsed;
-        Settings.Visibility = page == 4 ? Visibility.Visible : Visibility.Collapsed;
+        Detail.Visibility = page is 1 or 2 or 3 or 4 ? Visibility.Visible : Visibility.Collapsed;
+        Settings.Visibility = page == 5 ? Visibility.Visible : Visibility.Collapsed;
         Refresh();
     }
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
+        efficiency = new(); health.Clear(); LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -189,6 +193,7 @@ public partial class Dashboard : Window
         if (worker == null) return;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
+        SaveSession();
         if (closing) return;
         Controls(true); Status.Text = "●   Stopped"; Subtitle.Text = "Session ended · Starting a new session clears these totals."; data.Sample(elapsed); Refresh();
     }
@@ -203,7 +208,7 @@ public partial class Dashboard : Window
             data.State.Clear(); return;
         }
         if (f.Length < 3) return;
-        if (f[0] == "state") { data.State[f[1]] = f[2]; if (f[1] == "window") data.Sample(elapsed); }
+        if (f[0] == "state") { data.State[f[1]] = f[2]; if (f[1] == "window") { ObservePoll(); data.Sample(elapsed); } }
         if (f[0] == "line")
         {
             data.Line(f[2], elapsed);
@@ -251,10 +256,11 @@ public partial class Dashboard : Window
     void Refresh()
     {
         Clock.Text = Time(elapsed);
-        if (page == 4) return;
+        if (page == 5) return;
         if (page > 0)
         {
             Rows.Children.Clear();
+            if (page == 4) { EfficiencyPage(); return; }
             if (page == 1) { Pair(Rows, "Named drop events", Num(data.Drops)); Pair(Rows, "Backpack gain alerts · separate from named drops", Num(packSignals)); Pair(Rows, "Items per hour", Rate(data.Loot.Values.Sum())); Pair(Rows, "Coins collected", Num(data.Coins), Gold); Pair(Rows, "Drops per kill", data.Kills == 0 ? "—" : ((double)data.Drops / data.Kills).ToString("N2")); Drops(Rows, int.MaxValue); }
             if (page == 2)
             {
@@ -311,6 +317,10 @@ public partial class Dashboard : Window
             if (i % 30 == 0) { data.Alerts++; data.Add(elapsed, "Alert", "Coin milestone reached"); }
             data.Sample(elapsed);
         }
+        efficiency = new Efficiency { Trips = 4, Slots = 92, Gathering = 720, Transit = 120 };
+        data.State["panel.status"] = "Example"; data.State["panel.xp"] = "71558"; data.State["panel.xp_hour"] = "286230";
+        data.State["panel.eta"] = "1h22m"; data.State["panel.gain"] = "84000"; data.State["panel.gp_hour"] = "336000"; data.State["panel.drops"] = "15";
+        data.State["pack_nearly_full.seconds_until_full"] = "68"; data.State["pack_nearly_full.slots_per_minute"] = "8.82";
         data.State["pack_nearly_full.occupied"] = "18"; data.State["pack_nearly_full.free"] = "10";
         Status.Text = "●   Sample data"; Subtitle.Text = "Sample session · Illustrative data only · No capture running"; Navigate(0);
     }
@@ -323,22 +333,30 @@ public partial class Dashboard : Window
         {
             try
             {
+                if (!Efficiency.Test()) return 9;
+                window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
+                if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
+                window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;
                 var test = new Session("thieving", 100); test.Line("[00:00:01] You pick the target's pocket.", 1);
                 if (!test.Estimated || test.Xp != 100 || Session.Rate(test.Xp, 60) != 6000) return 2;
                 test.Line("You gain 1,200 Thieving XP.", 2); test.Line("You receive: 4 x Gold charm.", 3); test.Line("1,002 coins have been added to your money pouch.", 4);
                 if (test.Estimated || test.Xp != 1200 || test.Loot["Gold charm"] != 4 || test.Coins != 1002 || !Session.Important("low_health", "normal") || Session.Important("routine", "normal")) return 3;
-                window.Sample(); window.Show(); window.UpdateLayout(); window.Draw(); window.UpdateLayout();
+                window.Sample(); window.Navigate(4); window.Show(); window.UpdateLayout(); window.Draw(); window.UpdateLayout();
                 var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(window);
                 var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap)); using var file = File.Create(args[1]); png.Save(file);
                 window.WindowState = WindowState.Minimized; if (window.IsVisible || !window.tray.Visible) return 4;
                 window.Restore(); if (!window.IsVisible) return 5;
-                for (int i = 0; i < 5; i++) { window.Navigate(i); window.UpdateLayout(); }
+                for (int i = 0; i < Pages.Length; i++) { window.Navigate(i); window.UpdateLayout(); }
                 if (args.Length == 2)
                 {
                     string dir = Path.Combine(Path.GetTempPath(), "ClientAnalyzer-" + Guid.NewGuid().ToString("N"));
                     Directory.CreateDirectory(dir);
                     try
                     {
+                        var summary = new SessionSummary(DateTimeOffset.Now, "fishing", 80, 1200, false, 150, 25, 1, 1, 20);
+                        summary.Save(dir);
+                        File.WriteAllText(Path.Combine(dir, "broken.json"), "{");
+                        if (SessionSummary.Recent("fishing", dir).Single() != summary || SessionSummary.Recent("thieving", dir).Any()) return 12;
                         for (int i = 0; i < 2; i++)
                         {
                             byte[] pixels = new byte[64];

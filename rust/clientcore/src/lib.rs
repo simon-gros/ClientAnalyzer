@@ -8,7 +8,9 @@
 pub mod chat;
 pub mod engine;
 pub mod ffi;
+mod health;
 pub mod image;
+mod panel;
 mod legacy;
 #[cfg(windows)]
 pub mod ocr;

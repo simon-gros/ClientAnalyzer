@@ -231,6 +231,10 @@ impl Rule {
         }
         let rate = fill_rate(&self.st.history, 180.0);
         let eta = if rate > 1e-6 { free as f64 / rate } else { f64::INFINITY };
+        if eta.is_finite() {
+            self.put(out, "slots_per_minute", format!("{:.2}", rate * 60.0));
+            self.put(out, "seconds_until_full", format!("{eta:.0}"));
+        }
         if !self.armed() {
             return None;
         }

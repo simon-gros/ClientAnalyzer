@@ -37,6 +37,10 @@
       "anchor": "top-left", "dx": 340, "dy": 668, "w": 140, "h": 44,
       "_note": "Metrics panel elapsed timer (hh:mm:ss), Windows layout."
     },
+    "runemetrics": {
+      "anchor": "top-left", "dx": 0, "dy": 0, "w": 620, "h": 400,
+      "_note": "Initial search crop for the XP / XP per hour / ETA header. Searches both edges if moved; remove this region to disable."
+    },
     "metrics_xp": {
       "anchor": "top-left", "dx": 55, "dy": 85, "w": 470, "h": 100,
       "_note": "Metrics panel XP and XP/h rows, Windows layout."

@@ -63,6 +63,8 @@ pub struct Engine {
     frames: HashMap<String, Image>,
     alert_log: Option<PathBuf>,
     size_checked: bool,
+    panel: crate::panel::Panel,
+    health: HashMap<String, crate::health::Health>,
 }
 
 impl Engine {
@@ -110,6 +112,9 @@ impl Engine {
             }
         }
 
+        if profile.game == "runescape3" && profile.regions.get("runemetrics").is_some_and(|r| r.calibrated) {
+            want("runemetrics", ReadMode::Text, "RuneMetrics")?;
+        }
         let needs_ocr = modes.values().any(|m| *m != ReadMode::Pixels);
         let mut ocr = None;
         if needs_ocr {
@@ -141,7 +146,8 @@ impl Engine {
         // Report effective, not merely configured, rule counts to the host.
         profile.rules.clone_from(&specs);
         let rules = specs.into_iter().map(Rule::new).collect();
-        Ok(Self { profile, warnings, modes, ocr, readers, grids, rules, frames: HashMap::new(), alert_log, size_checked: false })
+        Ok(Self { profile, warnings, modes, ocr, readers, grids, rules, frames: HashMap::new(), alert_log, size_checked: false,
+            panel: Default::default(), health: HashMap::new() })
     }
 
     /// Regions to capture this poll for a client of `w` x `h`.
@@ -156,7 +162,13 @@ impl Engine {
                 }
             }
         }
-        self.modes.keys().filter_map(|name| self.profile.regions.get(name).map(|r| (name.clone(), resolve(r, w, h)))).collect()
+        self.modes.keys().filter_map(|name| {
+            let home = resolve(self.profile.regions.get(name)?, w, h);
+            let rect = if self.profile.game == "runescape3" && name == "runemetrics" {
+                self.panel.region(w, h, home)?
+            } else { home };
+            Some((name.clone(), rect))
+        }).collect()
     }
 
     pub fn set_frame(&mut self, region: &str, img: Image) {
@@ -168,6 +180,21 @@ impl Engine {
         let mut lines: HashMap<String, Vec<ChatLine>> = HashMap::new();
         let mut texts: HashMap<String, String> = HashMap::new();
         for (region, mode) in &self.modes {
+            if region == "runemetrics" && self.profile.game == "runescape3" {
+                out.state.insert("panel.status".into(), "Searching".into());
+                if let (Some(img), Some(ocr)) = (self.frames.get(region), self.ocr.as_ref()) {
+                    match ocr.recognize(img) {
+                        Ok(rows) => self.panel.observe(&rows, &mut out.state),
+                        Err(_) => { self.panel.observe(&[], &mut out.state); out.state.insert("panel.status".into(), "OCR unavailable".into()); }
+                    }
+                }
+                continue;
+            }
+            if let Some(frame) = self.frames.get(region) {
+                if let Some(status) = self.health.entry(region.clone()).or_default().note(frame) {
+                    out.state.insert(format!("health.{region}"), status.into());
+                }
+            }
             if *mode == ReadMode::Pixels {
                 continue;
             }

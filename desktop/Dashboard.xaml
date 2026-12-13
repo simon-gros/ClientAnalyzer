@@ -44,7 +44,7 @@
      <Border Grid.Column="2" Style="{StaticResource Panel}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="Top drops" Style="{StaticResource Title}" Margin="0,0,0,10"/><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="TopLoot"/></ScrollViewer></DockPanel></Border>
     </Grid>
    </Grid>
-   <Border Grid.Row="2" x:Name="Detail" Style="{StaticResource Panel}" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Rows"/></ScrollViewer></Border>
+   <Border Grid.Row="2" x:Name="Detail" Style="{StaticResource Panel}" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Rows" Margin="0,0,14,0"/></ScrollViewer></Border>
    <Border Grid.Row="2" x:Name="Settings" Style="{StaticResource Panel}" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
     <TextBlock Text="Capture" Style="{StaticResource Title}"/><TextBlock Text="OCR engine" Margin="0,16,0,6"/><ComboBox x:Name="Ocr" SelectedIndex="0" HorizontalAlignment="Left" Width="260"><ComboBoxItem>Windows OCR</ComboBoxItem><ComboBoxItem>PP-OCR Medium · GPU</ComboBoxItem><ComboBoxItem>PP-OCR Medium · CPU</ComboBoxItem></ComboBox>
     <TextBlock Style="{StaticResource Label}" Text="PP-OCR may download models on first use. Check your layout against the selected profile." Margin="0,7,0,12"/>
@@ -56,6 +56,7 @@
     <CheckBox x:Name="Notify" IsChecked="True" Content="Show important alerts while in the tray"/><CheckBox x:Name="ForegroundAlerts" Content="Also notify while the dashboard is open" Margin="0,6"/><CheckBox x:Name="AllAlerts" Content="Include routine profile alerts"/>
     <Button x:Name="TestToast" Content="Send test notification" HorizontalAlignment="Left" Margin="0,14,0,12"/>
     <TextBlock Style="{StaticResource Label}" TextWrapping="Wrap" Text="Windows may silence notifications in Do Not Disturb. Minimize keeps monitoring in the tray; closing the window ends the session and exits."/>
+    <CheckBox x:Name="SaveHistory" Margin="0,14,0,0" Content="Save local session summaries for Efficiency · no screenshots or chat"/>
     <TextBlock Text="Data source" Style="{StaticResource Title}" Margin="0,22,0,10"/><WrapPanel><Button x:Name="Replay" Content="Select BMP replay folder"/><Button x:Name="Live" Content="Use live window" Margin="10,0"/><Button x:Name="Demo" Content="Preview sample session"/></WrapPanel><TextBlock x:Name="Source" Margin="0,10" TextWrapping="Wrap" Style="{StaticResource Label}" Text="Live window · read-only"/>
    </StackPanel></ScrollViewer></Border>
   </Grid>

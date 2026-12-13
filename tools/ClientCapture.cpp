@@ -4,22 +4,34 @@
 //   ClientCapture windows [--exe X] [--class C] [--title T]
 //   ClientCapture shot    [--backend B] [query] [--region SPEC] [--out FILE.bmp]
 //   ClientCapture bench   [--backend B] [query] [--region SPEC] [--count N]
+//   ClientCapture read    [--backend B] [query] [layout overrides]
+//   ClientCapture watch   [--backend B] [query] [layout overrides] [--interval-ms 600] [--count N]
+//   ClientCapture record  [--backend B] [query] --out DIR [--interval-ms 1000] [--count 10]
+//
+// `watch` prints one ClientAnalyzer snapshot line per poll, so it can be
+// piped straight into `ClientAnalyzer --stdin`. Layout overrides:
+// --backpack SPEC, --grid x0,y0,cellW,cellH,cols,rows, --icon SPEC.
 //
 // SPEC is "anchor,dx,dy,w,h", e.g. "bottom-left,5,-36,600,650". Without
 // --region the whole client area is used. --backend replay:<dir> reads .bmp
 // frames instead of a live window and needs no query.
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <print>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "capture/Backend.h"
 #include "capture/Region.h"
+#include "readers/Readers.h"
 #ifdef _WIN32
 #include "capture/Window.h"
 #endif
@@ -57,7 +69,10 @@ void usage() {
                  "  ClientCapture windows [--exe X] [--class C] [--title T]\n"
                  "  ClientCapture shot  [--backend wgc|gdi|screen|replay:<dir>] [--exe X] [--class C] [--title T]\n"
                  "                      [--region anchor,dx,dy,w,h] [--out shot.bmp]\n"
-                 "  ClientCapture bench [same as shot, without --out] [--count 60]");
+                 "  ClientCapture bench [same as shot, without --out] [--count 60]\n"
+                 "  ClientCapture read  [--backend B] [window query] [--backpack SPEC] [--grid x0,y0,w,h,cols,rows] [--icon SPEC]\n"
+                 "  ClientCapture watch [same as read] [--interval-ms 600] [--count N]\n"
+                 "  ClientCapture record [--backend B] [window query] --out DIR [--interval-ms 1000] [--count 10]");
 }
 
 #ifdef _WIN32
@@ -70,7 +85,9 @@ struct Target {
     Box box;
 };
 
-std::expected<Target, std::string> resolveTarget(const Args& a) {
+// Backend + window, without choosing a box. `quiet` keeps stdout clean for
+// `watch`, whose stdout is a snapshot stream.
+std::expected<Target, std::string> openTarget(const Args& a, bool quiet = false) {
     Target t;
     auto backend = makeBackend(a.get("backend", "wgc"));
     if (!backend) return std::unexpected(backend.error());
@@ -85,14 +102,20 @@ std::expected<Target, std::string> resolveTarget(const Args& a) {
             return std::unexpected("give --exe, --class or --title to pick a window (see `windows`)");
         auto w = findWindow(q);
         if (!w) return std::unexpected("no visible, non-minimized window matches the query");
-        std::println("window  {} pid={} class={} \"{}\" client={}x{}", w->exe, w->pid, w->className, w->title,
-                     w->client.w, w->client.h);
+        std::println(quiet ? stderr : stdout, "window  {} pid={} class={} \"{}\" client={}x{}", w->exe, w->pid,
+                     w->className, w->title, w->client.w, w->client.h);
         t.handle = w->handle;
 #else
         return std::unexpected("live capture is Windows-only; use --backend replay:<dir>");
 #endif
     }
+    return t;
+}
 
+std::expected<Target, std::string> resolveTarget(const Args& a) {
+    auto opened = openTarget(a);
+    if (!opened) return opened;
+    Target t = std::move(*opened);
     auto size = t.backend->clientSize(t.handle);
     if (!size) return std::unexpected(size.error());
     if (auto spec = a.get("region"); !spec.empty()) {
@@ -169,6 +192,124 @@ int cmdBench(const Args& a) {
     return 0;
 }
 
+std::expected<int, std::string> intOpt(const Args& a, std::string_view key, int fallback) {
+    const auto s = a.get(key);
+    if (s.empty()) return fallback;
+    int v = 0;
+    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc() || p != s.data() + s.size() || v < 0)
+        return std::unexpected(std::format("--{} must be a non-negative integer", key));
+    return v;
+}
+
+std::expected<readers::Layout, std::string> layoutFrom(const Args& a) {
+    readers::Layout l;
+    if (auto s = a.get("backpack"); !s.empty()) {
+        auto r = parseRegion(s);
+        if (!r) return std::unexpected("bad --backpack; expected anchor,dx,dy,w,h");
+        r->grid = l.backpack.grid;
+        l.backpack = *r;
+    }
+    if (auto s = a.get("grid"); !s.empty()) {
+        int v[6]{};
+        std::string_view rest = s;
+        for (int i = 0; i < 6; ++i) {
+            const auto comma = rest.find(',');
+            const auto part = rest.substr(0, comma);
+            auto [p, ec] = std::from_chars(part.data(), part.data() + part.size(), v[i]);
+            if (ec != std::errc() || p != part.data() + part.size() || (i == 5) != (comma == std::string_view::npos))
+                return std::unexpected("bad --grid; expected x0,y0,cellW,cellH,cols,rows");
+            if (comma != std::string_view::npos) rest.remove_prefix(comma + 1);
+        }
+        if (v[2] <= 0 || v[3] <= 0 || v[4] <= 0 || v[5] <= 0) return std::unexpected("bad --grid sizes");
+        l.backpack.grid = Grid{v[0], v[1], v[2], v[3], v[4], v[5]};
+    }
+    if (auto s = a.get("icon"); !s.empty()) {
+        auto r = parseRegion(s);
+        if (!r) return std::unexpected("bad --icon; expected anchor,dx,dy,w,h");
+        l.activityIcon = *r;
+    }
+    return l;
+}
+
+int cmdRead(const Args& a) {
+    auto layout = layoutFrom(a);
+    if (!layout) { std::println(stderr, "error: {}", layout.error()); return 2; }
+    auto t = openTarget(a);
+    if (!t) { std::println(stderr, "error: {}", t.error()); return 1; }
+    const auto o = readers::observe(*t->backend, t->handle, *layout);
+    for (const auto& e : o.errors) std::println(stderr, "error: {}", e);
+    if (o.backpack) {
+        const auto& bp = *o.backpack;
+        const int cols = layout->backpack.grid->cols;
+        std::println("backpack {}/{} occupied, {} free{}", bp.occupied, bp.capacity, bp.free(),
+                     bp.valid ? "" : std::format("  (INVALID: {} slot(s) covered)", bp.obscured));
+        for (std::size_t i = 0; i < bp.slots.size(); ++i) {
+            const auto& s = bp.slots[i];
+            std::print("  [{:>2}] {} spread {:5.1f} ink {:>3} edge {:3.0f}/{:3.0f}/{:3.0f}", i,
+                       s.obscured ? "?" : s.occupied ? "#" : ".", s.spread, s.ink, s.edges.left, s.edges.right,
+                       s.edges.top);
+            std::print("{}", (int(i) % cols == cols - 1) ? "\n" : "");
+        }
+    }
+    if (o.icon) std::println("activity icon: {} ({} ring px)", o.icon->present ? "present" : "absent", o.icon->ringPixels);
+    std::println("snapshot: {}", readers::toSnapshot(o));
+    return o.errors.empty() ? 0 : 1;
+}
+
+int cmdWatch(const Args& a) {
+    auto layout = layoutFrom(a);
+    auto interval = intOpt(a, "interval-ms", 600);
+    auto count = intOpt(a, "count", 0);
+    if (!layout || !interval || !count) {
+        std::println(stderr, "error: {}", !layout ? layout.error() : !interval ? interval.error() : count.error());
+        return 2;
+    }
+    auto t = openTarget(a, true);
+    if (!t) { std::println(stderr, "error: {}", t.error()); return 1; }
+    auto* replay = dynamic_cast<ReplayBackend*>(t->backend.get());
+    auto next = std::chrono::steady_clock::now();
+    for (int i = 0; *count == 0 || i < *count; ++i) {
+        const auto o = readers::observe(*t->backend, t->handle, *layout);
+        for (const auto& e : o.errors) std::println(stderr, "[{}] {}", i, e);
+        std::println("{}", readers::toSnapshot(o));
+        std::fflush(stdout);  // a pipe must see each line as it happens
+        if (replay) {
+            if (!replay->advance()) break;
+            continue;  // replay runs as fast as it can
+        }
+        // Monotonic schedule that skips missed slots instead of bursting
+        // to catch up (a known screen-watcher limitation).
+        next += std::chrono::milliseconds(*interval);
+        const auto now = std::chrono::steady_clock::now();
+        if (next < now) next = now;
+        std::this_thread::sleep_until(next);
+    }
+    return 0;
+}
+
+int cmdRecord(const Args& a) {
+    const auto out = a.get("out");
+    auto interval = intOpt(a, "interval-ms", 1000);
+    auto count = intOpt(a, "count", 10);
+    if (out.empty() || !interval || !count || *count == 0) {
+        std::println(stderr, "error: record needs --out DIR and a positive --count");
+        return 2;
+    }
+    auto t = openTarget(a);
+    if (!t) { std::println(stderr, "error: {}", t.error()); return 1; }
+    std::filesystem::create_directories(out);
+    for (int i = 0; i < *count; ++i) {
+        auto f = t->backend->grabClient(t->handle);
+        if (!f) { std::println(stderr, "error on frame {}: {}", i, f.error()); return 1; }
+        const auto path = (std::filesystem::path(out) / std::format("frame{:05}.bmp", i)).string();
+        if (auto w = writeBmp(path, *f); !w) { std::println(stderr, "error: {}", w.error()); return 1; }
+        std::println("wrote   {}", path);
+        if (i + 1 < *count) std::this_thread::sleep_for(std::chrono::milliseconds(*interval));
+    }
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -181,6 +322,9 @@ int main(int argc, char** argv) {
     if (args->command == "windows") return cmdWindows(*args);
     if (args->command == "shot") return cmdShot(*args);
     if (args->command == "bench") return cmdBench(*args);
+    if (args->command == "read") return cmdRead(*args);
+    if (args->command == "watch") return cmdWatch(*args);
+    if (args->command == "record") return cmdRecord(*args);
     usage();
     return 2;
 }

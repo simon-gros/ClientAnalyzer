@@ -88,6 +88,25 @@ These measurements come from a 3840x2036 RS3 client grabbing the 600x650 chat bo
 
 A full 4K client through `wgc` has a median of 7.9 ms. The first `wgc` grab costs about 70 ms because it starts the capture session.
 
+## Pixel readers
+
+`src/readers/` turns captured regions into values without OCR. They are C++ ports of screen-watcher's numpy detectors, re-measured on the Windows client:
+
+- **Backpack occupancy:** each slot's colour spread. Empty slots measure 3-7 and occupied slots 30-70; the threshold is 8.
+- **Covered-slot guard:** compares each slot's side frame lines with the face just inside them. Clean slots measure 18-27 in shade and in sunlight; a hover tooltip pushes covered slots outside 8-34. If any slot is covered, the whole backpack read is dropped. Before this guard, a tooltip turned 3 items into 9.
+- **Stack ink:** counts the yellow stack-digit pixels in each slot. The test uses blue < 64 and red ≈ green; upstream's looser test also counted parchment icons, at about 600 px per slot.
+- **Activity icon:** counts the orange progress-ring pixels at top centre. The icon is present at 290-520 px; the threshold is 200.
+
+The default layout is for a 3840x2036 client with Backpack docked left of Skills: a 4x7 grid at an 86x63 pitch. Override it with `--backpack`, `--grid` and `--icon`.
+
+```powershell
+.\Release\ClientCapture.exe read  --exe rs2client.exe            # per-slot diagnostics
+.\Release\ClientCapture.exe watch --exe rs2client.exe | .\Release\ClientAnalyzer.exe --stdin
+.\Release\ClientCapture.exe record --exe rs2client.exe --out frames --count 10
+```
+
+`watch` prints one snapshot per poll, for example `Player|Inventory|Slots=5|Free=23|ActivityIcon=1`. A blank line means no client was captured. `Inventory` is left out while the backpack read is untrustworthy. The ClientAnalyzer replay still reports `CurrentWeight unavailable`, because these snapshots carry `Slots` and `Free` instead.
+
 ## Use cases for analysis
 
 - Reorder fields and compare offsets while keeping the same game state.

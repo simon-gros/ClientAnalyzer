@@ -28,8 +28,14 @@ if(WIN32)
     target_link_libraries(capture PUBLIC windowsapp d3d11 dxgi dwmapi)
 endif()
 
+# --- pixel readers (no OCR) -------------------------------------------------
+add_library(readers STATIC
+    src/readers/Pixels.h src/readers/Pixels.cpp
+    src/readers/Readers.h src/readers/Readers.cpp)
+target_link_libraries(readers PUBLIC capture)
+
 add_executable(ClientCapture tools/ClientCapture.cpp)
-target_link_libraries(ClientCapture PRIVATE capture)
+target_link_libraries(ClientCapture PRIVATE capture readers)
 
 # --- analyzer --------------------------------------------------------------
 add_executable(ClientAnalyzer src/main.cpp src/Scanner.h src/Actions.h include/Types.h src/include/common.h)
@@ -48,4 +54,8 @@ if(BUILD_TESTING)
     add_executable(CaptureTests tests/CaptureTests.cpp)
     target_link_libraries(CaptureTests PRIVATE capture)
     add_test(NAME capture_core COMMAND CaptureTests)
+
+    add_executable(ReaderTests tests/ReaderTests.cpp)
+    target_link_libraries(ReaderTests PRIVATE readers)
+    add_test(NAME pixel_readers COMMAND ReaderTests)
 endif()

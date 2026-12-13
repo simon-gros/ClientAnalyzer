@@ -443,7 +443,9 @@ int cmdProfile(Args a) {
             if (cc_set_frame(h, name.c_str(), frame->bgra.data(), frame->width, frame->height,
                              static_cast<size_t>(frame->width) * 4)) return fail(text(cc_error));
         }
-        if (cc_step(h, replay ? i * (*interval / 1000.0) : nowSeconds())) return fail(text(cc_error));
+        const double timestamp = replay ? i * (*interval / 1000.0) : nowSeconds();
+        if (cc_step(h, timestamp)) return fail(text(cc_error));
+        if (a.get("output") == "desktop") std::println("poll\t{}", timestamp);
         std::istringstream results(text(cc_output));
         bool failed = false;
         for (std::string row; std::getline(results, row);) {

@@ -48,6 +48,24 @@ ctest -C Release --output-on-failure
 
 From `build`, run `.\Release\ClientAnalyzer.exe` with Visual Studio or `./ClientAnalyzer` with a single-configuration Unix build.
 
+## Windows desktop dashboard
+
+Build the Windows x64 Release targets above first. From the repository root with the .NET 11 SDK:
+
+```powershell
+dotnet publish desktop -c Release -o build\Windows
+.\build\Windows\ClientAnalyzer.Desktop.exe
+```
+
+Keep the published folder together. Other machines need the .NET 11 Desktop Runtime and MSVC runtime. The app starts idle. Pick a profile and **Start session**, or use **Settings → Preview sample session** for a clearly labeled demonstration. Settings also accepts a recorded BMP directory. Replay uses simulated profile time and never sends alerts to Windows.
+
+- **Overview:** cumulative 15-minute chart and whole-session rates after the first ten seconds. XP comes from explicit English chat gains; when absent, an optional XP per successful action provides a labeled estimate. The thieving default assumes the profile’s Archaeology professor target. Clear or change it in Settings for another target. Explicit gains replace estimates, never add to them.
+- **Loot ledger:** named chat drops, item quantities, rates and drops per kill. Backpack gain alerts are separate because a pixel change cannot identify the item. Coins are observed money-pouch additions, not profit or market valuation.
+- **Live signals:** active profile fields, XP goal progress and ETA, action pace, kills, deaths and stuns. **Event log** holds the latest 250 entries in memory. OCR may miss or misread gains; a dash means no positive observation or insufficient time. Starting a new session resets totals.
+- **Minimize** leaves capture running in the Windows tray. Double-click the icon to restore or right-click for Stop and Exit. **Close** stops the capture process and exits. Important alerts use Windows shell notifications, with a 15-second per-rule cooldown. Configure foreground and routine alerts or send a test in Settings. Windows notification settings and Do Not Disturb apply. OCR and notification preferences persist under `%LOCALAPPDATA%\ClientAnalyzer`; recognized text is not saved by the dashboard.
+
+For an offline smoke test run `dotnet build\Windows\ClientAnalyzer.Desktop.dll --self-test build\preview.png`. It checks metrics, renders sample data, minimizes/restores, plays two generated frames and verifies capture shutdown. It does not send notifications or connect to a game.
+
 ## Profile analysis
 
 From the repository root after building on Windows:

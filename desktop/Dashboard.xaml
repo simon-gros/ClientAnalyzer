@@ -1,0 +1,63 @@
+<Window ThemeMode="Dark" x:Class="ClientAnalyzer.Dashboard" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Client Analyzer" Width="1280" Height="848" MinWidth="1050" MinHeight="720" WindowStartupLocation="CenterScreen" Background="#0B1018" Foreground="#F2F6FB" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style x:Key="Panel" TargetType="Border"><Setter Property="Background" Value="#121B27"/><Setter Property="CornerRadius" Value="16"/><Setter Property="BorderBrush" Value="#223043"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="20"/></Style>
+  <Style x:Key="Label" TargetType="TextBlock"><Setter Property="Foreground" Value="#99ACC3"/><Setter Property="FontSize" Value="13"/></Style>
+  <Style x:Key="Title" TargetType="TextBlock"><Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style x:Key="Nav" TargetType="Button"><Setter Property="Foreground" Value="#A8B9CF"/><Setter Property="Background" Value="Transparent"/><Setter Property="Height" Value="44"/><Setter Property="Margin" Value="0,2"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="Surface" CornerRadius="10" Background="{TemplateBinding Background}" Padding="14,0"><ContentPresenter VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#24394A"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="211"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="#101722" BorderBrush="#202B3A" BorderThickness="0,0,1,0" Padding="17,26,17,20">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+     <StackPanel Orientation="Horizontal" Margin="8,0,0,38"><Path Stroke="#65E7C3" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M2 9 V19 M9 2 V26 M16 6 V22 M23 10 V18" VerticalAlignment="Center"/><TextBlock Text="Client Analyzer" FontWeight="Bold" FontSize="17" Margin="12,0,0,0" VerticalAlignment="Center"/></StackPanel>
+     <TextBlock Text="WORKSPACE" Style="{StaticResource Label}" FontSize="11" Margin="14,0,0,9"/>
+     <StackPanel x:Name="Menu"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom">
+     <Border Background="#162230" CornerRadius="12" Padding="14"><StackPanel><TextBlock Text="Session time" Style="{StaticResource Label}"/><TextBlock x:Name="Clock" Text="00:00:00" FontSize="26" FontWeight="SemiBold" Margin="0,4"/><TextBlock x:Name="Status" Foreground="#68E6C6" Text="●   Ready"/></StackPanel></Border>
+     <Button x:Name="TrayButton" Style="{StaticResource Nav}" Content="↘    Minimize to tray" Margin="0,12,0,0"/>
+    </StackPanel><Grid/>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1" Margin="28,24,28,24">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+   <DockPanel Margin="0,0,0,20">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"><ComboBox x:Name="Profiles" MinWidth="182" Height="38" VerticalContentAlignment="Center" ToolTip="Choose activity"/><Button x:Name="Start" Content="Start session" FontWeight="SemiBold" Background="#64E6C3" Foreground="#09231E" BorderThickness="0" Width="134" Height="38" Margin="12,0,0,0"/></StackPanel>
+    <StackPanel><TextBlock x:Name="Heading" Text="Overview" FontSize="30" FontWeight="SemiBold"/><TextBlock x:Name="Subtitle" Style="{StaticResource Label}" Text="Choose a profile to begin monitoring." Margin="0,3,8,0" TextTrimming="CharacterEllipsis"/></StackPanel>
+   </DockPanel>
+   <Border x:Name="Notice" Grid.Row="1" Background="#382D22" CornerRadius="9" Padding="12,9" Margin="0,0,0,12" Visibility="Collapsed"><TextBlock x:Name="Message" Foreground="#FFD5A0" TextWrapping="Wrap" MaxHeight="60"/></Border>
+   <Grid Grid.Row="2" x:Name="Home">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="1.1*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <UniformGrid x:Name="Cards" Rows="1" Columns="4" Margin="-6,0,-6,16"/>
+    <Grid Grid.Row="1" Margin="0,0,0,16">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="1.85*"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <Border Style="{StaticResource Panel}"><DockPanel>
+      <DockPanel DockPanel.Dock="Top"><ComboBox DockPanel.Dock="Right" x:Name="Metric" Width="122" SelectedIndex="0"><ComboBoxItem>Experience</ComboBoxItem><ComboBoxItem>Coins</ComboBoxItem><ComboBoxItem>Actions</ComboBoxItem><ComboBoxItem>Drops</ComboBoxItem></ComboBox><TextBlock Text="Session trend" Style="{StaticResource Title}" VerticalAlignment="Center"/></DockPanel>
+      <DockPanel DockPanel.Dock="Bottom"><TextBlock x:Name="AxisEnd" DockPanel.Dock="Right" Style="{StaticResource Label}"/><TextBlock x:Name="AxisStart" Style="{StaticResource Label}"/></DockPanel>
+      <Canvas x:Name="Chart" ClipToBounds="True" Margin="0,10,0,6"/>
+     </DockPanel></Border>
+     <Border Grid.Column="2" Style="{StaticResource Panel}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="Performance" Style="{StaticResource Title}" Margin="0,0,0,10"/><UniformGrid x:Name="Performance" Columns="1"/></DockPanel></Border>
+    </Grid>
+    <Grid Grid.Row="2"><Grid.ColumnDefinitions><ColumnDefinition Width="1.85*"/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <Border Style="{StaticResource Panel}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="Recent activity" Style="{StaticResource Title}" Margin="0,0,0,10"/><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Recent"/></ScrollViewer></DockPanel></Border>
+     <Border Grid.Column="2" Style="{StaticResource Panel}"><DockPanel><TextBlock DockPanel.Dock="Top" Text="Top drops" Style="{StaticResource Title}" Margin="0,0,0,10"/><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="TopLoot"/></ScrollViewer></DockPanel></Border>
+    </Grid>
+   </Grid>
+   <Border Grid.Row="2" x:Name="Detail" Style="{StaticResource Panel}" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Rows"/></ScrollViewer></Border>
+   <Border Grid.Row="2" x:Name="Settings" Style="{StaticResource Panel}" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+    <TextBlock Text="Capture" Style="{StaticResource Title}"/><TextBlock Text="OCR engine" Margin="0,16,0,6"/><ComboBox x:Name="Ocr" SelectedIndex="0" HorizontalAlignment="Left" Width="260"><ComboBoxItem>Windows OCR</ComboBoxItem><ComboBoxItem>PP-OCR Medium · GPU</ComboBoxItem><ComboBoxItem>PP-OCR Medium · CPU</ComboBoxItem></ComboBox>
+    <TextBlock Style="{StaticResource Label}" Text="PP-OCR may download models on first use. Check your layout against the selected profile." Margin="0,7,0,12"/>
+    <TextBlock Text="XP per successful action · optional"/><TextBox x:Name="XpInput" HorizontalAlignment="Left" Width="160" Margin="0,7,0,6"/>
+    <TextBlock Style="{StaticResource Label}" Text="Estimates apply only when no explicit XP gains were read. Leave blank for measured gains only." TextWrapping="Wrap"/>
+    <TextBlock x:Name="TargetHint" Foreground="#65E7C3" Margin="0,6,0,0" TextWrapping="Wrap"/>
+    <TextBlock Text="Session XP goal · optional" Margin="0,12,0,0"/><TextBox x:Name="Goal" HorizontalAlignment="Left" Width="160" Margin="0,7,0,6"/>
+    <TextBlock Text="Windows notifications" Style="{StaticResource Title}" Margin="0,25,0,10"/>
+    <CheckBox x:Name="Notify" IsChecked="True" Content="Show important alerts while in the tray"/><CheckBox x:Name="ForegroundAlerts" Content="Also notify while the dashboard is open" Margin="0,6"/><CheckBox x:Name="AllAlerts" Content="Include routine profile alerts"/>
+    <Button x:Name="TestToast" Content="Send test notification" HorizontalAlignment="Left" Margin="0,14,0,12"/>
+    <TextBlock Style="{StaticResource Label}" TextWrapping="Wrap" Text="Windows may silence notifications in Do Not Disturb. Minimize keeps monitoring in the tray; closing the window ends the session and exits."/>
+    <TextBlock Text="Data source" Style="{StaticResource Title}" Margin="0,22,0,10"/><WrapPanel><Button x:Name="Replay" Content="Select BMP replay folder"/><Button x:Name="Live" Content="Use live window" Margin="10,0"/><Button x:Name="Demo" Content="Preview sample session"/></WrapPanel><TextBlock x:Name="Source" Margin="0,10" TextWrapping="Wrap" Style="{StaticResource Label}" Text="Live window · read-only"/>
+   </StackPanel></ScrollViewer></Border>
+  </Grid>
+ </Grid>
+</Window>

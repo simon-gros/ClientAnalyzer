@@ -11,3 +11,6 @@
 
 # Local profile alert logs may contain recognized text.
 alerts.jsonl
+
+/desktop/bin/
+/desktop/obj/

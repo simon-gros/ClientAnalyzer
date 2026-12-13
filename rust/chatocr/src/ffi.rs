@@ -1,4 +1,4 @@
-//! C ABI for the C++ analyzer. See include/chatocr.h for the C declarations;
+//! C ABI for the C++ analyzer. See include/chatocr_ffi.h for the C declarations;
 //! keep the two in sync.
 
 use std::ffi::{CStr, c_char};
@@ -45,7 +45,7 @@ pub struct ChatOcr {
     state: ThievingState,
 }
 
-/// Mirrors `ChatOcrState` in chatocr.h. Negative ages mean "never".
+/// Mirrors `ChatOcrState` in chatocr_ffi.h. Negative ages mean "never".
 #[repr(C)]
 #[derive(Default)]
 pub struct ChatOcrState {

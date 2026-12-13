@@ -7,6 +7,10 @@
 //   ClientCapture read    [--backend B] [query] [layout overrides]
 //   ClientCapture watch   [--backend B] [query] [layout overrides] [--interval-ms 600] [--count N]
 //   ClientCapture record  [--backend B] [query] --out DIR [--interval-ms 1000] [--count 10]
+//   ClientCapture chat    [--backend B] [query] [--chat ENGINE] [--device gpu|cpu] [--interval-ms 1000] [--count N]
+//
+// Chat OCR (Rust, rust/chatocr) runs in `watch` and `chat`: --chat
+// ppocr-medium (default) | ppocr-small | ppocr-tiny | winocr | off.
 //
 // `watch` prints one ClientAnalyzer snapshot line per poll, so it can be
 // piped straight into `ClientAnalyzer --stdin`. Layout overrides:
@@ -31,6 +35,7 @@
 
 #include "capture/Backend.h"
 #include "capture/Region.h"
+#include "chat/ChatOcr.h"
 #include "readers/Readers.h"
 #ifdef _WIN32
 #include "capture/Window.h"
@@ -72,7 +77,10 @@ void usage() {
                  "  ClientCapture bench [same as shot, without --out] [--count 60]\n"
                  "  ClientCapture read  [--backend B] [window query] [--backpack SPEC] [--grid x0,y0,w,h,cols,rows] [--icon SPEC]\n"
                  "  ClientCapture watch [same as read] [--interval-ms 600] [--count N]\n"
-                 "  ClientCapture record [--backend B] [window query] --out DIR [--interval-ms 1000] [--count 10]");
+                 "  ClientCapture record [--backend B] [window query] --out DIR [--interval-ms 1000] [--count 10]\n"
+                 "  ClientCapture chat  [--backend B] [window query] [--chat ppocr-medium|ppocr-small|ppocr-tiny|winocr]\n"
+                 "                      [--device gpu|cpu] [--chat-region SPEC] [--interval-ms 1000] [--count N]\n"
+                 "  (watch also takes --chat ENGINE|off and --device)");
 }
 
 #ifdef _WIN32
@@ -229,7 +237,83 @@ std::expected<readers::Layout, std::string> layoutFrom(const Args& a) {
         if (!r) return std::unexpected("bad --icon; expected anchor,dx,dy,w,h");
         l.activityIcon = *r;
     }
+    if (auto s = a.get("chat-region"); !s.empty()) {
+        auto r = parseRegion(s);
+        if (!r) return std::unexpected("bad --chat-region; expected anchor,dx,dy,w,h");
+        l.chat = *r;
+    }
     return l;
+}
+
+double nowSeconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Chat OCR unless --chat off. Loading takes a moment (models download on
+// first use), so say so on stderr - stdout may be a snapshot stream.
+std::expected<std::optional<chat::ChatOcr>, std::string> openChat(const Args& a) {
+    const auto engine = a.get("chat", "ppocr-medium");
+    if (engine == "off") return std::optional<chat::ChatOcr>{};
+    const auto device = a.get("device", "gpu");
+    std::println(stderr, "chat    loading {} on {}...", engine, device);
+    const auto start = std::chrono::steady_clock::now();
+    auto c = chat::ChatOcr::open(engine, device);
+    if (!c) return std::unexpected(c.error());
+    std::println(stderr, "chat    ready in {:.1f} s",
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    return std::optional<chat::ChatOcr>(std::move(*c));
+}
+
+// Grab the chat region and run one OCR poll into `o`.
+void addChat(readers::Observation& o, chat::ChatOcr& c, CaptureBackend& b, WindowHandle h, const readers::Layout& l,
+             std::vector<std::string>& newLines) {
+    auto size = b.clientSize(h);
+    if (!size) return;
+    auto f = b.grab(h, resolve(l.chat, size->w, size->h));
+    if (!f) {
+        o.errors.push_back("chat: " + f.error());
+        return;
+    }
+    auto p = c.process(*f, nowSeconds());
+    if (!p) {
+        o.errors.push_back(p.error());
+        return;
+    }
+    o.chat = p->state;
+    newLines = std::move(p->newLines);
+}
+
+int cmdChat(const Args& a) {
+    auto layout = layoutFrom(a);
+    auto interval = intOpt(a, "interval-ms", 1000);
+    auto count = intOpt(a, "count", 0);
+    if (!layout || !interval || !count) {
+        std::println(stderr, "error: {}", !layout ? layout.error() : !interval ? interval.error() : count.error());
+        return 2;
+    }
+    auto t = openTarget(a);
+    if (!t) { std::println(stderr, "error: {}", t.error()); return 1; }
+    auto c = openChat(a);
+    if (!c || !*c) { std::println(stderr, "error: {}", c ? "chat is off" : c.error()); return 1; }
+    auto* replay = dynamic_cast<ReplayBackend*>(t->backend.get());
+    for (int i = 0; *count == 0 || i < *count; ++i) {
+        readers::Observation o;
+        std::vector<std::string> fresh;
+        addChat(o, **c, *t->backend, t->handle, *layout, fresh);
+        for (const auto& e : o.errors) std::println(stderr, "error: {}", e);
+        for (const auto& l : fresh) std::println("  {}", l);
+        if (o.chat)
+            std::println("[poll {}] +{} lines  pickpockets {}  coins {}  stuns {}  stun left {:.1f}s  ocr {:.0f} ms{}", i,
+                         o.chat->newLines, o.chat->pickpockets, o.chat->coins, o.chat->stuns,
+                         o.chat->stunRemaining, o.chat->ocrMs, i == 0 ? "  (first poll primes on scrollback)" : "");
+        std::fflush(stdout);
+        if (replay) {
+            if (!replay->advance()) break;
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(*interval));
+    }
+    return 0;
 }
 
 int cmdRead(const Args& a) {
@@ -267,10 +351,19 @@ int cmdWatch(const Args& a) {
     }
     auto t = openTarget(a, true);
     if (!t) { std::println(stderr, "error: {}", t.error()); return 1; }
+    auto chatOcr = openChat(a);
+    if (!chatOcr) {
+        // Keep watching without chat rather than not at all.
+        std::println(stderr, "warning: {} - continuing without chat", chatOcr.error());
+        chatOcr = std::optional<chat::ChatOcr>{};
+    }
     auto* replay = dynamic_cast<ReplayBackend*>(t->backend.get());
     auto next = std::chrono::steady_clock::now();
     for (int i = 0; *count == 0 || i < *count; ++i) {
-        const auto o = readers::observe(*t->backend, t->handle, *layout);
+        auto o = readers::observe(*t->backend, t->handle, *layout);
+        std::vector<std::string> fresh;
+        if (*chatOcr) addChat(o, **chatOcr, *t->backend, t->handle, *layout, fresh);
+        for (const auto& l : fresh) std::println(stderr, "chat: {}", l);
         for (const auto& e : o.errors) std::println(stderr, "[{}] {}", i, e);
         std::println("{}", readers::toSnapshot(o));
         std::fflush(stdout);  // a pipe must see each line as it happens
@@ -325,6 +418,7 @@ int main(int argc, char** argv) {
     if (args->command == "read") return cmdRead(*args);
     if (args->command == "watch") return cmdWatch(*args);
     if (args->command == "record") return cmdRecord(*args);
+    if (args->command == "chat") return cmdChat(*args);
     usage();
     return 2;
 }

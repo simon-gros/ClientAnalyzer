@@ -29,7 +29,7 @@ The last two lines produce one click but two weight readings: `12.5` and `0`.
 
 ## Technical stack
 
-- C++23 (`/std:c++latest` on MSVC), CMake 3.25 or newer, and CTest. The analyzer is C++ only; there is no Python in the build or at runtime.
+- C++23 (`/std:c++latest` on MSVC), CMake 3.25 or newer, and CTest, plus Rust (edition 2024) for the chat OCR. There is no Python in the build or at runtime.
 - `src/capture/`: read-only Windows window capture (see below)
 - `src/Scanner.h`: field matching and numeric parsing with `std::from_chars`
 - `src/main.cpp`: single-threaded replay loop and state transitions
@@ -106,6 +106,25 @@ The default layout is for a 3840x2036 client with Backpack docked left of Skills
 ```
 
 `watch` prints one snapshot per poll, for example `Player|Inventory|Slots=5|Free=23|ActivityIcon=1`. A blank line means no client was captured. `Inventory` is left out while the backpack read is untrustworthy. The ClientAnalyzer replay still reports `CurrentWeight unavailable`, because these snapshots carry `Slots` and `Free` instead.
+
+## Chat OCR (Rust)
+
+`rust/chatocr` is a Rust DLL with a C ABI (`include/chatocr_ffi.h`). It runs OCR on the chat region, reports each new line once, and keeps thieving totals. `src/chat/ChatOcr` wraps it for C++. CMake builds it with Cargo, always in the release profile, and copies `chatocr.dll` and `DirectML.dll` next to `ClientCapture.exe`. The build needs Rust and Cargo installed.
+
+- **Engine:** PP-OCRv6 Medium (PaddleOCR, through `oar-ocr`/ONNX Runtime) on the GPU via DirectML, falling back to the CPU. On 81 hand-checked chat lines it read 81/81 exactly in 171-204 ms per frame. The built-in Windows OCR scored 5.2% CER, mostly from losing the blue timestamps; see `bench/README.md`. The models download on first use.
+- **Dedup:** a line counts as new by its timestamp plus normalised text. The count on screen matters, so two identical coin lines in the same second both count. The first poll only primes on the existing scrollback, and the half-scrolled top line is skipped.
+- **Events:** pickpocket, coins, camouflage, stun, avoided stun, target alerted and level-up. These are the screen-watcher thieving profile's patterns, and they still match when OCR merges words.
+- **Snapshot fields:** `PickpocketCooldown` (the stun time left, 5 ticks = 3.0 s from when the stun line was read), `Pickpockets`, `Coins` and `Stuns`.
+
+```powershell
+.\Release\ClientCapture.exe chat  --exe rs2client.exe                       # live new lines + totals
+.\Release\ClientCapture.exe watch --exe rs2client.exe | .\Release\ClientAnalyzer.exe --stdin
+.\Release\ClientCapture.exe watch --exe rs2client.exe --chat off            # pixel readers only
+```
+
+`--chat` accepts `ppocr-medium` (default), `ppocr-small`, `ppocr-tiny`, `winocr` or `off`. `--device` accepts `gpu` or `cpu`.
+
+In a live check on 2026-12-13, `chat` reported exactly the 11 lines that appeared on screen between 22:09:17 and 22:09:28, at 156-337 ms of OCR per poll. The first poll took 2.3 s while the GPU warmed up.
 
 ## Use cases for analysis
 

@@ -67,6 +67,9 @@ std::string toSnapshot(const Observation& o) {
     if (o.backpack && o.backpack->valid)
         line += std::format("|Inventory|Slots={}|Free={}", o.backpack->occupied, o.backpack->free());
     if (o.icon) line += std::format("|ActivityIcon={}", o.icon->present ? 1 : 0);
+    if (o.chat)
+        line += std::format("|PickpocketCooldown={:.1f}|Pickpockets={}|Coins={}|Stuns={}", o.chat->stunRemaining,
+                            o.chat->pickpockets, o.chat->coins, o.chat->stuns);
     return line;
 }
 

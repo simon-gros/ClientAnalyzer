@@ -70,11 +70,23 @@ struct Icon {
                                     const BackpackConfig& cfg = {});
 [[nodiscard]] Icon readIcon(const capture::Frame& frame, const IconConfig& cfg = {});
 
-// One poll of everything the pixel readers know.
+// Chat-derived thieving state (filled by the Rust chat OCR, src/chat/).
+// Plain data here so the pixel readers do not depend on the OCR library.
+struct ChatSnapshot {
+    unsigned newLines = 0, stuns = 0, levelUps = 0;
+    unsigned long long pickpockets = 0, coins = 0;
+    double stunRemaining = 0;          // seconds
+    double secondsSinceActivity = -1;  // -1 = never
+    double secondsSinceAlert = -1;
+    double ocrMs = 0;
+};
+
+// One poll of everything the readers know.
 struct Observation {
     bool window = false;
     std::optional<Backpack> backpack;
     std::optional<Icon> icon;
+    std::optional<ChatSnapshot> chat;
     std::vector<std::string> errors;
 };
 
@@ -83,7 +95,8 @@ struct Observation {
 
 // One ClientAnalyzer snapshot line: `|`-separated fields, `=` for values.
 // Player when the client is captured; Inventory when the backpack read is
-// trustworthy. Example: "Player|Inventory|Slots=11|Free=17|ActivityIcon=1".
+// trustworthy; chat fields when chat OCR ran. Example:
+// "Player|Inventory|Slots=11|Free=17|ActivityIcon=1|PickpocketCooldown=0|Pickpockets=7|Coins=3185".
 [[nodiscard]] std::string toSnapshot(const Observation& o);
 
 }  // namespace readers

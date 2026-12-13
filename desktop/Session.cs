@@ -64,22 +64,45 @@ internal sealed class Session(string profile, double xpPerAction)
     public void Sample(double now)
     {
         if (History.Count > 0 && now - History[^1].Time < 1) return;
-        History.Add((now, Xp, Coins, Actions, Drops));
+        History.Add((now, SeenXp, Coins, Actions, Drops));
         if (History.Count > 3601) History.RemoveRange(0, 60);
     }
     public double[] Trend(int metric, double now)
     {
-        // Sample cumulative totals at equal wall-clock intervals, not per OCR line.
+        // Each point measures gains in (t - 60, t], using elapsed time during warm-up.
         double start = Math.Max(0, now - 900);
-        var result = new double[61]; int j = 0;
+        var result = new double[61];
+        int left = 0, right = 0;
         for (int i = 0; i < result.Length; i++)
         {
-            double t = start + (now - start) * i / 60;
-            while (j < History.Count && History[j].Time <= t) j++;
-            if (j == 0) continue;
-            var v = History[j - 1];
-            result[i] = metric switch { 0 => v.Xp, 1 => v.Coins, 2 => v.Actions, _ => v.Drops };
+            double t = i == 60 ? now : start + (now - start) * i / 60;
+            while (right < History.Count && History[right].Time <= t) right++;
+            while (left < right && History[left].Time <= t - 60) left++;
+            if (right == 0) continue;
+            var end = History[right - 1];
+            var before = left == 0 ? default : History[left - 1];
+            // Never subtract an estimated XP total from a later measured one.
+            double gain = metric switch
+            {
+                0 => end.Xp > 0 ? end.Xp - before.Xp : (end.Actions - before.Actions) * xpPerAction,
+                1 => end.Coins - before.Coins,
+                2 => end.Actions - before.Actions,
+                _ => end.Drops - before.Drops
+            };
+            result[i] = Rate(gain, Math.Min(60, t));
         }
         return result;
+    }
+
+    internal static bool TestTrend()
+    {
+        var s = new Session("fishing", 100);
+        s.Sample(0);
+        s.Actions = 3; s.Coins = 90; s.Drops = 2; s.Sample(15);
+        if (s.Trend(0, 30)[^1] != 36000 || s.Trend(1, 60)[^1] != 5400 ||
+            s.Trend(2, 60)[^1] != 180 || s.Trend(3, 60)[^1] != 120) return false;
+        s.SeenXp = 20; s.Actions++; s.Sample(70);
+        if (s.Trend(0, 75)[^1] != 1200 || s.Trend(2, 75)[^1] != 60) return false;
+        return Enumerable.Range(0, 4).All(m => s.Trend(m, 130)[^1] == 0);
     }
 }

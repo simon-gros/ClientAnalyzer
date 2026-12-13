@@ -300,11 +300,11 @@ public partial class Dashboard : Window
         if (max == 0) { var empty = Text(worker == null && !preview ? "Start a session or preview sample data in Settings" : "Waiting for this signal…", Muted, 13); Canvas.SetTop(empty, h / 2 - 12); Chart.Children.Add(empty); return; }
         var color = ((SolidColorBrush)B(Colors[metric])).Color;
         var line = new Polyline { Stroke = B(Colors[metric]), StrokeThickness = 2.5, StrokeLineJoin = PenLineJoin.Round };
-        for (int i = 0; i < points.Length; i++) line.Points.Add(new Point(2 + (w - 8) * i / 60, h - 12 - (h - 28) * points[i] / max));
+        for (int i = 0; i < points.Length; i++) line.Points.Add(new Point(2 + (w - 8) * i / 60, h - 12 - (h - 40) * points[i] / max));
         var area = new Polygon { Points = new PointCollection(line.Points), Fill = new LinearGradientBrush(Color.FromArgb(78, color.R, color.G, color.B), Color.FromArgb(0, color.R, color.G, color.B), 90) };
         area.Points.Add(new Point(w - 6, h - 10)); area.Points.Add(new Point(2, h - 10)); Chart.Children.Add(area); Chart.Children.Add(line);
         var end = new Ellipse { Width = 9, Height = 9, Fill = B(Colors[metric]) }; Canvas.SetLeft(end, w - 10); Canvas.SetTop(end, line.Points[^1].Y - 4); Chart.Children.Add(end);
-        var label = Text(Num(max), Colors[metric], 12); Chart.Children.Add(label);
+        var label = Text($"Peak {max:N0} / h    ·    Latest {points[^1]:N0} / h", Colors[metric], 12); Chart.Children.Add(label);
     }
     void Sample()
     {
@@ -333,6 +333,7 @@ public partial class Dashboard : Window
         {
             try
             {
+                if (!Session.TestTrend()) return 13;
                 if (!Efficiency.Test()) return 9;
                 window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
                 if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
@@ -341,7 +342,7 @@ public partial class Dashboard : Window
                 if (!test.Estimated || test.Xp != 100 || Session.Rate(test.Xp, 60) != 6000) return 2;
                 test.Line("You gain 1,200 Thieving XP.", 2); test.Line("You receive: 4 x Gold charm.", 3); test.Line("1,002 coins have been added to your money pouch.", 4);
                 if (test.Estimated || test.Xp != 1200 || test.Loot["Gold charm"] != 4 || test.Coins != 1002 || !Session.Important("low_health", "normal") || Session.Important("routine", "normal")) return 3;
-                window.Sample(); window.Navigate(4); window.Show(); window.UpdateLayout(); window.Draw(); window.UpdateLayout();
+                window.Sample(); window.Show(); window.UpdateLayout(); window.Draw(); window.UpdateLayout();
                 var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(window);
                 var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap)); using var file = File.Create(args[1]); png.Save(file);
                 window.WindowState = WindowState.Minimized; if (window.IsVisible || !window.tray.Visible) return 4;

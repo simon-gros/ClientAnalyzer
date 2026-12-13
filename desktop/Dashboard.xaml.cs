@@ -39,6 +39,8 @@ public partial class Dashboard : Window
     int generation, packSignals;
     double goal;
     bool goalReached;
+    ConnectionWatch net = new();
+    bool probing;
     static readonly string Preferences = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClientAnalyzer", "preferences.json");
     void ChooseProfile()
     {
@@ -61,6 +63,7 @@ public partial class Dashboard : Window
             ForegroundAlerts.IsChecked = prefs.GetProperty("foreground").GetBoolean();
             AllAlerts.IsChecked = prefs.GetProperty("all").GetBoolean();
             SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
+            NetAlerts.IsChecked = !prefs.TryGetProperty("connection", out var connection) || connection.GetBoolean();
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
         }
         catch (Exception e) { Warn("Could not load preferences: " + e.Message); }
@@ -70,7 +73,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -123,9 +126,37 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckConnection(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
+    }
+    // Once a second during a live session: when pings to the internet stop
+    // answering for 3 s the game world freezes, so warn; tell again when it is back.
+    async void CheckConnection()
+    {
+        if (probing || replay != null || !firstFrame || NetAlerts.IsChecked != true) return;
+        probing = true; int id = generation;
+        try
+        {
+            bool online = await net.ProbeInternet();
+            if (id != generation || worker == null) return;
+            double now = watch.Elapsed.TotalSeconds;
+            switch (net.Observe(online, now))
+            {
+                case ConnectionWatch.Change.Lost:
+                    string cause = await ConnectionWatch.Diagnose();
+                    if (id != generation) return;
+                    data.Add(elapsed, "Alert", "Internet connection lost · " + cause);
+                    if (Notify.IsChecked == true) Toast("Internet connection lost", $"No reply from the internet for {now - net.DownSince:N0}s - the game is frozen until it returns. {cause}", timeoutMs: 15000);
+                    break;
+                case ConnectionWatch.Change.Restored:
+                    data.Add(elapsed, "Alert", $"Internet connection back after {net.LastOutage:N0} s");
+                    if (Notify.IsChecked == true) Toast("Internet connection back", $"Back after {net.LastOutage:N0}s. If the game is still frozen or shows the login screen, log back in.", silent: true, timeoutMs: 8000);
+                    break;
+            }
+        }
+        catch (Exception ex) { data.Add(elapsed, "System", "Connection check failed: " + ex.Message); }
+        finally { probing = false; }
     }
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
     // A Windows toast; silent ones are visual only. Falls back to a tray balloon
@@ -153,7 +184,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
-        efficiency = new(); health.Clear(); LoadHistory();
+        efficiency = new(); health.Clear(); net = new(); LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -288,6 +319,12 @@ public partial class Dashboard : Window
                 Pair(Rows, "XP per action", data.Xp == 0 || data.Actions == 0 ? "—" : (data.Xp / data.Actions).ToString("N1"));
                 Pair(Rows, "Successful actions", Num(data.Actions)); Pair(Rows, "Average seconds per action", data.Actions == 0 ? "—" : (elapsed / data.Actions).ToString("N1"));
                 Pair(Rows, "Kills / hour", Rate(data.Kills)); Pair(Rows, "Deaths", Num(data.Deaths)); Pair(Rows, "Stuns", Num(data.Stuns)); Pair(Rows, "Profile alerts", Num(data.Alerts));
+                if (replay == null && worker != null && NetAlerts.IsChecked == true)
+                {
+                    Pair(Rows, "Internet", net.Down ? $"Down for {watch.Elapsed.TotalSeconds - net.DownSince:N0} s" : net.LatencyMs is long ms ? $"Online · {ms} ms" : "Checking…", net.Down ? "#FF9F8E" : Mint);
+                    Pair(Rows, "Download traffic", $"{net.DownloadBytesPerSecond / 1024:N1} KB/s", Blue);
+                    Pair(Rows, "Connection drops this session", net.Outages == 0 ? "—" : $"{net.Outages}  ·  last {net.LastOutage:N0} s");
+                }
                 Pair(Rows, "XP source", data.Estimated ? "Estimated from actions" : data.SeenXp > 0 ? "Explicit gains in chat" : "No gains observed", Mint);
                 foreach (var field in data.State.OrderBy(x => x.Key)) Pair(Rows, field.Key.Replace('_', ' '), field.Value, Blue);
             }
@@ -350,6 +387,7 @@ public partial class Dashboard : Window
             {
                 if (!Session.TestTrend()) return 13;
                 if (!Efficiency.Test()) return 9;
+                if (!ConnectionWatch.Test()) return 14;
                 window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
                 if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
                 window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;

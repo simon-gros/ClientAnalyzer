@@ -53,7 +53,7 @@
     <TextBlock x:Name="TargetHint" Foreground="#65E7C3" Margin="0,6,0,0" TextWrapping="Wrap"/>
     <TextBlock Text="Session XP goal · optional" Margin="0,12,0,0"/><TextBox x:Name="Goal" HorizontalAlignment="Left" Width="160" Margin="0,7,0,6"/>
     <TextBlock Text="Windows notifications" Style="{StaticResource Title}" Margin="0,25,0,10"/>
-    <CheckBox x:Name="Notify" IsChecked="True" Content="Show important alerts while in the tray"/><CheckBox x:Name="ForegroundAlerts" Content="Also notify while the dashboard is open" Margin="0,6"/><CheckBox x:Name="AllAlerts" Content="Include routine profile alerts"/>
+    <CheckBox x:Name="Notify" IsChecked="True" Content="Show important alerts while in the tray"/><CheckBox x:Name="ForegroundAlerts" Content="Also notify while the dashboard is open" Margin="0,6"/><CheckBox x:Name="AllAlerts" Content="Include routine profile alerts"/><CheckBox x:Name="NetAlerts" IsChecked="True" Margin="0,6,0,0" Content="Warn when the internet connection drops (game freezes)"/>
     <Button x:Name="TestToast" Content="Send test notification" HorizontalAlignment="Left" Margin="0,14,0,12"/>
     <TextBlock Style="{StaticResource Label}" TextWrapping="Wrap" Text="Windows may silence notifications in Do Not Disturb. Minimize keeps monitoring in the tray; closing the window ends the session and exits."/>
     <CheckBox x:Name="SaveHistory" Margin="0,14,0,0" Content="Save local session summaries for Efficiency · no screenshots or chat"/>

@@ -147,7 +147,7 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckClient(); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { RunTick(); if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckClient(); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
@@ -194,7 +194,7 @@ public partial class Dashboard : Window
         Start.IsEnabled = Profiles.IsEnabled = Demo.IsEnabled = Replay.IsEnabled = Live.IsEnabled = false;
         login = new System.Threading.CancellationTokenSource();
         Login.Content = "Cancel login";
-        var progress = new Progress<string>(s => { if (login == null) return; Subtitle.Text = "Login: " + s; data.Add(elapsed, "System", "Login: " + s); if (IsVisible) Refresh(); });
+        var progress = new Progress<string>(s => { if (login == null) return; TraceRun("LOGIN " + s); Subtitle.Text = "Login: " + s; data.Add(elapsed, "System", "Login: " + s); if (IsVisible) Refresh(); });
         bool ok = false;
         try { ok = await new GameLogin(progress, login.Token).Run(); }
         finally
@@ -239,14 +239,27 @@ public partial class Dashboard : Window
                 if (id != generation || net.Down || windowGone || recovery != null || closing || ResumeStun.IsChecked != true) return;
                 Subtitle.Text = "Checking for a Menaphos market guard after stun.";
             }
+            if (metricsJob != null) { metricsJob.Cancel(); await System.Threading.Tasks.Task.Delay(250, search.Token); }
             result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked, stalled));
+            if (!clicked && runFile != null && result.StartsWith("No confirmed") && !net.Down && recovery == null && !windowGone)
+            {
+                int turn = rotations++;
+                if (await System.Threading.Tasks.Task.Run(() => GameLogin.TurnCamera(search.Token, turn)))
+                {
+                    TraceRun("CAMERA " + turn);
+                    result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked, true));
+                }
+            }
         }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { result = "Guard search failed: " + ex.Message; }
         finally { if (guardSearch == search) { guardSearch = null; retryingStun = checkingGap = false; } }
         if (id != generation || closing || search.IsCancellationRequested) return;
+        TraceRun("GUARD " + result);
+        nextSearch = elapsed + 12;
         if (clicked)
         {
+            guardClicked = true;
             idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
             // A guard may move before the first successful pickpocket. A stall retry
             // never arms itself again: require fresh progress before another one.
@@ -293,6 +306,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
+        guardClicked = metricsChecked = false; lastProgress = nextSearch = 0; firstPick = null;
         clientWatch = new(); gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
@@ -347,6 +361,7 @@ public partial class Dashboard : Window
         if (worker == null) return;
         recovery?.Cancel(); recovery = null;
         guardSearch?.Cancel(); guardSearch = null; retryingStun = checkingGap = false;
+        metricsJob?.Cancel(); metricsJob = null;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
         SaveSession();
@@ -384,7 +399,11 @@ public partial class Dashboard : Window
         if (f[0] == "state")
         {
             data.State[f[1]] = f[2];
-            if (f[1] == "panel.xp" && Profile == "thieving" && long.TryParse(f[2], out var panelXp) && gap.Panel(panelXp)) PickpocketGain();
+            if (f[1] == "panel.xp" && Profile == "thieving" && long.TryParse(f[2], out var panelXp))
+            {
+                TraceRun("XP " + panelXp);
+                if (gap.Panel(panelXp)) { PickpocketGain(); if (guardClicked) lastProgress = elapsed; }
+            }
             if (f[1] == "window")
             {
                 gap.FrameAt = watch.Elapsed.TotalSeconds;
@@ -394,7 +413,7 @@ public partial class Dashboard : Window
         if (f[0] == "line")
         {
             int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
-            if (data.Line(f[2], elapsed)) PickpocketGain();
+            if (data.Line(f[2], elapsed)) { PickpocketGain(); if (data.Actions != actions || f[2].Contains("455 coins")) OnPick(); }
             if (data.Deaths != deaths || data.Stuns != stuns) gap.Disarm();
             if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
             {
@@ -513,7 +532,7 @@ public partial class Dashboard : Window
     }
     void Sample()
     {
-        Profiles.SelectedIndex = Array.FindIndex(files, f => f.EndsWith("thieving.json")); Reset(493.5); preview = true;
+        Profiles.SelectedIndex = Array.FindIndex(files, f => f.EndsWith("thieving.json")); Reset(218.4); preview = true;
         for (int i = 1; i <= 180; i++)
         {
             elapsed = i * 5; if (i % 37 is > 4 and < 12) { data.Sample(elapsed); continue; }
@@ -644,6 +663,13 @@ public partial class Dashboard : Window
                 return 0;
             }
             finally { if (!window.closing) window.Close(); }
+        }
+        if (args.Length == 2 && args[0] == "--playtest-hour")
+            window.ContentRendered += StartOnce;
+        void StartOnce(object? sender, EventArgs e)
+        {
+            window.ContentRendered -= StartOnce;
+            window.BeginPlaytest(args[1]);
         }
         return app.Run(window);
     }

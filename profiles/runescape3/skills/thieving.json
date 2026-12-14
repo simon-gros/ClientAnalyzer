@@ -17,13 +17,13 @@
     "ui_scale": 1.75,
     "session": "CachyOS/KDE Plasma 6 Wayland, RS3 NXT via XWayland",
     "_note": "Regions are pixel offsets measured on this exact window size. At any other size they resolve elsewhere and fail silently - OCR returns nothing, or reads a neighbouring panel. ui_scale 1.75 is the logical-to-physical factor KWin reports (2194 logical vs 3840 pixels); `doctor` detects it independently and reports it.",
-    "last_validated": "2026-09-21, Archaeology professor pickpocketing (Exam Centre)"
+    "last_validated": "Menaphos market guard, Windows"
   },
   "target": {
-    "name": "Archaeology professor",
-    "thieving_level": 108,
-    "xp_per_success": 493.5,
-    "coins_per_success": 350,
+    "name": "Menaphos market guard",
+    "thieving_level": 104,
+    "xp_per_success": 218.4,
+    "coins_per_success": 455,
     "stun_ticks": 5,
     "_verified": "Live, 2026-09-21. Metrics panel read '+493' per success and chat read '350 coins have been added to your money pouch' on 417/417 samples - a single value, no variance. Both match the wiki exactly, which independently confirms the target. The PREVIOUS target (Menaphos market guard) paid 455 coins, so any tuning expressed in coins-per-hour or pickpockets-per-million had to be recomputed.",
     "_chat_wording_unchanged": "The three activity lines are IDENTICAL to the Menaphos target and were re-verified live: 'You pick the target's pocket.', 'Your camouflage outfit keeps you hidden and you steal additional loot.', and the money-pouch line. 'Your pickpocket target becomes aware of your presence.' was also seen verbatim. So thieving_stopped, target_alerted, stunned and activity_icon_gone needed no pattern change - the wording is a property of the Thieving skill, not of the target.",

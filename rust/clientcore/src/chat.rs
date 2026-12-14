@@ -23,7 +23,7 @@ pub struct ChatLine {
 }
 
 static STAMP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*[\[(|]?\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*[:.]\s*(\d{2})\s*[\])|1]?\s*(.*)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*[\[(|]?\s*(\d{1,2})\s*[:.]\s*(\d{2})\s*[:.]\s*(\d{2})(?:1|\s*[\])|])?\s*(.*)$").unwrap());
 
 /// Split "[21:36:52] message" into (seconds-of-day, message). Tolerates the
 /// OCR slips seen in the benchmark: "." for ":", "1"/"|" for "]", no space.
@@ -176,6 +176,24 @@ mod tests {
         assert_eq!(split_stamp("[21:22:381455 coins").1, "455 coins");
         assert_eq!(split_stamp("no stamp here").0, None);
         assert_eq!(split_stamp("[25:99:99] bad").0, None);
+    }
+
+    #[test]
+    fn spaced_and_merged_thieving_lines_deduplicate_against_clean_reads() {
+        let mut r = ChatReader::default();
+        r.read(&[]);
+        let fresh = r.read(&[
+            line("[01 :44:081455 coins have been added to your money pouch.", 20.0),
+            line("[01 :44:10] You pick the target's pocket.", 40.0),
+        ]);
+        assert_eq!(fresh.len(), 2);
+        assert_eq!(fresh[0].body, "455 coins have been added to your money pouch.");
+        assert_eq!(fresh[1].body, "You pick the target's pocket.");
+        assert!(r.read(&[
+            line("[01:44:08] 455 coins have been added to your money pouch.", 20.0),
+            line("[01:44:10] You pick the target's pocket.", 40.0),
+        ]).is_empty());
+        assert_eq!(split_stamp("[01:44:08 1455 coins").1, "1455 coins");
     }
 
     #[test]

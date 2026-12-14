@@ -394,9 +394,7 @@ public partial class Dashboard : Window
         if (f[0] == "line")
         {
             int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
-            double seen = data.SeenXp;
-            data.Line(f[2], elapsed);
-            if (Profile == "thieving" && (data.Actions != actions || (data.SeenXp > seen && f[2].Contains("Thieving", StringComparison.OrdinalIgnoreCase)))) PickpocketGain();
+            if (data.Line(f[2], elapsed)) PickpocketGain();
             if (data.Deaths != deaths || data.Stuns != stuns) gap.Disarm();
             if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
             {
@@ -575,6 +573,7 @@ public partial class Dashboard : Window
             try
             {
                 if (!Session.TestTrend()) return 13;
+                if (!Session.TestThieving()) return 27;
                 if (!Efficiency.Test()) return 9;
                 if (!ConnectionWatch.Test()) return 14;
                 if (!IdleWatch.Test()) return 22;

@@ -166,8 +166,8 @@ static RE_STUNNED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)you'?ve been stunned|you have been stunned|you are stunned|you'?re stunned").unwrap());
 static RE_ALERTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)aware of your presence|becomes? aware").unwrap());
 static RE_COINS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(\d[\d,]*)\s*coins have been added to your money pouch").unwrap());
-static RE_PICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)you pick the target'?s pocket").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)^(\d[\d,]*)\s*coins have been added to your money pouch").unwrap());
+static RE_PICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^you pick the target'?s pocket\b").unwrap());
 static RE_CAMO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)camouflage outfit keeps you hidden").unwrap());
 static RE_LEVEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)advanced\s+(an?|\d+)\s+\w+\s+levels?|you'?ve\s+reached\s+level\s+\d+|\blevel is now \d+|now a?\s*combat level \d+")
@@ -192,7 +192,7 @@ static RE_SQUASHED: LazyLock<[(Regex, ChatEvent); 5]> = LazyLock::new(|| {
         (r(r"(?i)nimblyavoid|avoid(ed)?gettingstunned|resist(ed)?thestun"), ChatEvent::StunAvoided),
         (r(r"(?i)you'?vebeenstunned|youhavebeenstunned|youarestunned"), ChatEvent::Stunned),
         (r(r"(?i)awareofyourpresence"), ChatEvent::TargetAlerted),
-        (r(r"(?i)youpickthetarget'?spocket"), ChatEvent::Pickpocket),
+        (r(r"(?i)^youpickthetarget'?spocket\b"), ChatEvent::Pickpocket),
         (r(r"(?i)camouflageoutfitkeepsyouhidden"), ChatEvent::Camouflage),
     ]
 });
@@ -278,6 +278,8 @@ mod tests {
     #[test]
     fn merged_words_still_classify() {
         assert_eq!(classify("You pickthe target's pocket."), ChatEvent::Pickpocket);
+        assert_eq!(classify("Alice: You pick the target's pocket."), ChatEvent::Other);
+        assert_eq!(classify("Alice: 455 coins have been added to your money pouch."), ChatEvent::Other);
         assert_eq!(classify("455 coins have been added to yourmoney pouch."), ChatEvent::Coins(455));
         assert_eq!(classify("You'vebeen stunned."), ChatEvent::Stunned);
         assert_eq!(classify("You need level 75 Attack"), ChatEvent::Other);

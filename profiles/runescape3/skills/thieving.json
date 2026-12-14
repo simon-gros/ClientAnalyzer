@@ -149,7 +149,7 @@
       "name": "coin_milestone",
       "kind": "counter",
       "region": "chat_tail",
-      "pattern": "(\\d[\\d,]*)\\s*coins have been added to your money pouch",
+      "pattern": "^(\\d[\\d,]*)\\s*coins have been added to your money pouch",
       "step": 1000000,
       "milestone_message": "{total} coins pickpocketed - {n}M milestone reached.",
       "cooldown": 0,
@@ -237,7 +237,7 @@
       "urgency": "normal",
       "timeout_ms": 20000,
       "corroborate_region": "chat_tail",
-      "corroborate_pattern": "you pick the target'?s pocket|coins have been added to your money pouch|camouflage outfit keeps you hidden"
+      "corroborate_pattern": "^(?:you pick the target'?s pocket\\b|\\d[\\d,]*\\s*coins have been added to your money pouch|(?:your )?camouflage outfit keeps you hidden)"
     }
   ],
   "_notification_note": "Rules use urgency 'normal' with an explicit timeout_ms so KDE auto-dismisses them. Setting urgency to 'critical' makes KDE keep the popup until it is closed by hand and ignore timeout_ms - only do that for an alert you must not miss."

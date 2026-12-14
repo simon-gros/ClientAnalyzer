@@ -167,7 +167,7 @@ impl Rule {
             return false;
         };
         for l in self.fresh(p, &region) {
-            if re.is_match(&l.text) {
+            if re.is_match(&l.body) {
                 self.st.last_activity = Some(p.now);
                 self.st.last_activity_source = Some(l.text.clone());
             }
@@ -556,7 +556,7 @@ impl Rule {
         let lines = self.fresh(p, &self.spec.region.clone()).to_vec();
         let mut source = None;
         for l in &lines {
-            let Some(c) = self.re.pattern.as_ref().and_then(|r| r.captures(&l.text)) else { continue };
+            let Some(c) = self.re.pattern.as_ref().and_then(|r| r.captures(&l.body)) else { continue };
             let digits: String = c.get(1).map_or("", |m| m.as_str()).chars().filter(char::is_ascii_digit).collect();
             if let Ok(v) = digits.parse::<i64>() {
                 self.st.total += v;
@@ -994,6 +994,22 @@ mod tests {
         w.step(&mut r, 105.0);
         w.lines.clear();
         assert!(w.step(&mut r, 200.0).is_none());
+    }
+
+    #[test]
+    fn thieving_counter_matches_only_the_system_message_body() {
+        let profile: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../profiles/runescape3/skills/thieving.json"
+        )).unwrap();
+        let coins = profile["rules"].as_array().unwrap().iter().find(|r| r["name"] == "coin_milestone").unwrap();
+        let mut r = Rule::new(serde_json::from_value(coins.clone()).unwrap());
+        let mut w = World::new();
+        w.lines.insert("chat_tail".into(), vec![
+            cl("[01 :44:081455 coins have been added to your money pouch."),
+            cl("[01 :44:10] Alice: 455 coins have been added to your money pouch."),
+        ]);
+        w.step(&mut r, 1.0);
+        assert_eq!(r.st.total, 455);
     }
 
     #[test]

@@ -29,23 +29,30 @@ internal sealed class Session(string profile, double xpPerAction)
     }
     public static bool Important(string rule, string urgency) => urgency == "critical" ||
         Match(rule, @"low_health|eat_now|special_ready|food_low|low_prayer|prayer_out|died|rare_drop|fire_spirit|level_up|out_of_supplies|food_gone|_stopped|stalled|_full|boss_defeated|nest|impling|caught_by_ice").Success;
-    public void Line(string raw, double now)
+    // ChatReader already deduplicates polls. Mirror its timestamp split: a 1
+    // touching the seconds can be an OCR ']', but keep a separated amount intact.
+    static readonly Regex Stamp = new(@"^[\[(|]?\s*(?:[01]?\d|2[0-3])\s*[:.]\s*[0-5]\d\s*[:.]\s*[0-5]\d(?:1|\s*[\])|])?\s*");
+
+    // Return progress for the Thieving watch, not necessarily another action.
+    public bool Line(string raw, double now)
     {
-        string s = Regex.Replace(raw.Trim(), @"^\[?\d{1,2}:\d\d:\d\d\]?\s*", "");
-        if (s.Length == 0 || s.Length > 1024) return;
+        string s = Stamp.Replace(raw.Trim(), "", 1);
+        if (s.Length == 0 || s.Length > 1024) return false;
+        double previousXp = SeenXp;
         string kind = "Chat";
         var xp = Match(s, @"^(?:you (?:gain|earned?|receive)\s+|\+)([\d,]+(?:\.\d+)?)\s+(?:[a-z]+\s+)?(?:xp|experience)\b");
         if (xp.Success && double.TryParse(xp.Groups[1].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var value) && value is > 0 and < 1e9)
         { SeenXp += value; kind = "XP"; }
         var coins = Match(s, @"^([\d,]+) coins? (?:have|has) been added to your money pouch");
-        if (coins.Success) { Coins += Number(coins.Groups[1].Value); kind = "Coins"; }
+        long gain = coins.Success ? Number(coins.Groups[1].Value) : 0;
+        if (gain > 0) { Coins += gain; kind = "Coins"; }
         bool killed = Match(s, @"^you (?:have killed|defeated|killed)\b").Success;
         if (killed) { Kills++; kind = "Kill"; }
         if (Match(s, @"^you(?:(?:['\u2019]?ve| have) been| are|['\u2019]re) stunned\b").Success) { Stuns++; kind = "Stun"; }
         if (Match(s, @"^(?:oh dear, )?you (?:are dead|have died|died)").Success) { Deaths++; kind = "Death"; }
         bool action = profile switch
         {
-            "thieving" => Match(s, @"^you pick the target'?s pocket").Success,
+            "thieving" => Match(s, @"^you pick the target'?s pocket\b").Success,
             "fishing" => Match(s, @"^you catch (?:a|an|some)\b").Success,
             "woodcutting" => Match(s, @"^you get some .*logs?\b").Success,
             "firemaking" => Match(s, @"^you add a log to the fire|^the fire catches and the logs begin to burn").Success,
@@ -60,6 +67,8 @@ internal sealed class Session(string profile, double xpPerAction)
             if (count > 0 && item.Length > 0) { Loot[item] = Loot.GetValueOrDefault(item) + count; Drops++; kind = "Drop"; }
         }
         Add(now, kind, s);
+        return profile == "thieving" && (action || gain > 0 ||
+            (SeenXp > previousXp && s.Contains("Thieving", StringComparison.OrdinalIgnoreCase)));
     }
     public void Sample(double now)
     {
@@ -92,6 +101,18 @@ internal sealed class Session(string profile, double xpPerAction)
             result[i] = Rate(gain, Math.Min(60, t));
         }
         return result;
+    }
+
+    internal static bool TestThieving()
+    {
+        var s = new Session("thieving", 100);
+        if (!s.Line("[01 :44:10] You pick the target's pocket.", 1) ||
+            !s.Line("[01 :44:081455 coins have been added to your money pouch.", 2)) return false;
+        if (s.Actions != 1 || s.LastAction != 1 || s.Xp != 100 || s.Coins != 455) return false;
+        if (s.Line("[01 :44:11] Alice: You pick the target's pocket.", 3) ||
+            s.Line("[01 :44:121Bob: 455 coins have been added to your money pouch.", 4)) return false;
+        return s.Line("[01:44:13] 1,455 coins have been added to your money pouch.", 5) &&
+            s.Coins == 1910 && s.Actions == 1 && s.Xp == 100;
     }
 
     internal static bool TestTrend()

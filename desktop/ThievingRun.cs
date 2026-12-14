@@ -30,8 +30,7 @@ public sealed partial class GameLogin
     internal static bool MetricsVisible(Drawing.Bitmap image)
     {
         if (image.Width < 812 || image.Height < 727) return false;
-        using var title = image.Clone(new Drawing.Rectangle(0, 0, 460, 100), image.PixelFormat);
-        return Ocr(title, 2).Any(o => Clean(o.Text) == "metrics");
+        return MetricsHeader(image);
     }
     internal static string StartMetrics(CancellationToken token)
     {

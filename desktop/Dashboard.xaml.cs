@@ -147,7 +147,7 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { RunTick(); if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckClient(); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { RunTick(); if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); ReadMetrics(); CheckClient(); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
@@ -306,6 +306,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
+        observedXp = null; xpReadAt = double.NegativeInfinity;
         guardClicked = metricsChecked = false; lastProgress = nextSearch = 0; firstPick = null;
         clientWatch = new(); gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
@@ -402,7 +403,7 @@ public partial class Dashboard : Window
             if (f[1] == "panel.xp" && Profile == "thieving" && long.TryParse(f[2], out var panelXp))
             {
                 TraceRun("XP " + panelXp);
-                if (gap.Panel(panelXp)) { PickpocketGain(); if (guardClicked) lastProgress = elapsed; }
+                if (!FreshXp && gap.Panel(panelXp)) { PickpocketGain(); if (guardClicked) lastProgress = elapsed; }
             }
             if (f[1] == "window")
             {
@@ -413,7 +414,11 @@ public partial class Dashboard : Window
         if (f[0] == "line")
         {
             int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
-            if (data.Line(f[2], elapsed)) { PickpocketGain(); if (data.Actions != actions || f[2].Contains("455 coins")) OnPick(); }
+            if (data.Line(f[2], elapsed))
+            {
+                if (!FreshXp) PickpocketGain();
+                if ((!metricsChecked || !FreshXp) && (data.Actions != actions || f[2].Contains("455 coins"))) OnPick();
+            }
             if (data.Deaths != deaths || data.Stuns != stuns) gap.Disarm();
             if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
             {
@@ -497,6 +502,7 @@ public partial class Dashboard : Window
                 }
                 if (worker != null && replay == null && IdleLimit.SelectedIndex > 0 && !net.Down && !windowGone)
                     Pair(Rows, "Estimated idle time left", Time(idle.Remaining), idle.Remaining <= 60 ? Gold : Mint);
+                if (FreshXp) Pair(Rows, "RuneMetrics XP", $"{observedXp:N0}", Mint);
                 Pair(Rows, "XP source", data.Estimated ? "Estimated from actions" : data.SeenXp > 0 ? "Explicit gains in chat" : "No gains observed", Mint);
                 foreach (var field in data.State.OrderBy(x => x.Key)) Pair(Rows, field.Key.Replace('_', ' '), field.Value, Blue);
             }

@@ -27,6 +27,7 @@ public sealed partial class GameLogin
     {
         using var img = new Drawing.Bitmap(source);
         using var output = new StreamWriter(report);
+        output.WriteLine("Direct XP: " + ThievingXp(img));
         output.WriteLine("Metrics: " + MetricsVisible(img) + " Play: " + PlayGlyph(img));
         foreach (var p in GoldTargets(img)) output.WriteLine($"{p.X},{p.Y}");
         if (img.Width > 1000)

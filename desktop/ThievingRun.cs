@@ -91,10 +91,11 @@ public partial class Dashboard
         try { File.AppendAllText(runFile, FormattableString.Invariant($"{testClock.Elapsed.TotalSeconds:F1}\t{message}\n")); }
         catch (IOException) { runFile = null; }
     }
-    void BeginPlaytest(string file)
+    bool timedPlaytest;
+    void BeginPlaytest(string file, bool timed)
     {
-        runFile = file; testClock.Start();
-        TraceRun("START");
+        timedPlaytest = timed; runFile = file; testClock.Start();
+        TraceRun(timed ? "START" : "START until stopped");
         Closing += (_, _) => TraceRun("CLOSED");
         Login.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
@@ -123,7 +124,7 @@ public partial class Dashboard
     {
         if (runFile == null) return;
         double now = testClock.Elapsed.TotalSeconds;
-        if (firstPick.HasValue && now - firstPick.Value >= 3601) { TraceRun("COMPLETE"); Close(); return; }
+        if (timedPlaytest && firstPick.HasValue && now - firstPick.Value >= 3601) { TraceRun("COMPLETE"); Close(); return; }
         if ((!firstPick.HasValue && now > 360) || (firstPick.HasValue && (worker == null || data.Deaths > 0))) { TraceRun("HALTED"); Close(); return; }
         if (worker == null || replay != null || !firstFrame || closing) return;
         if (now >= nextSample)

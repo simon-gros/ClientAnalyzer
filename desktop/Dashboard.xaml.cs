@@ -675,12 +675,12 @@ public partial class Dashboard : Window
             }
             finally { if (!window.closing) window.Close(); }
         }
-        if (args.Length == 2 && args[0] == "--playtest-hour")
+        if (args.Length == 2 && (args[0] is "--playtest-hour" or "--playtest-until-stopped"))
             window.ContentRendered += StartOnce;
         void StartOnce(object? sender, EventArgs e)
         {
             window.ContentRendered -= StartOnce;
-            window.BeginPlaytest(args[1]);
+            window.BeginPlaytest(args[1], args[0] == "--playtest-hour");
         }
         return app.Run(window);
     }

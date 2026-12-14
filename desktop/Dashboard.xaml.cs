@@ -72,6 +72,7 @@ public partial class Dashboard : Window
             AllAlerts.IsChecked = prefs.GetProperty("all").GetBoolean();
             SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
             NetAlerts.IsChecked = !prefs.TryGetProperty("connection", out var connection) || connection.GetBoolean();
+            AutoRecover.IsChecked = !prefs.TryGetProperty("autoRecover", out var auto) || auto.GetBoolean();
             GuardRefresh.IsChecked = !prefs.TryGetProperty("guardRefresh", out var refresh) || refresh.GetBoolean();
             if (prefs.TryGetProperty("idleLimit", out var idleLimit)) IdleLimit.SelectedIndex = Math.Clamp(idleLimit.GetInt32(), 0, 3);
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
@@ -83,7 +84,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { guardRefresh = GuardRefresh.IsChecked == true, idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { autoRecover = AutoRecover.IsChecked == true, guardRefresh = GuardRefresh.IsChecked == true, idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -137,6 +138,7 @@ public partial class Dashboard : Window
         Closing += (_, _) => { closing = true; login?.Cancel(); showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
+        AutoRecover.Unchecked += (_, _) => recovery?.Cancel();
         GuardRefresh.Unchecked += (_, _) => guardSearch?.Cancel();
         IdleLimit.SelectionChanged += (_, _) => guardSearch?.Cancel();
         Login.Click += (_, _) => LogIn();
@@ -151,7 +153,7 @@ public partial class Dashboard : Window
     // answering for 3 s the game world freezes, so warn; tell again when it is back.
     async void CheckConnection()
     {
-        if (probing || replay != null || !firstFrame || NetAlerts.IsChecked != true) return;
+        if (smokeTest || probing || replay != null || !firstFrame || (NetAlerts.IsChecked != true && AutoRecover.IsChecked != true)) return;
         probing = true; int id = generation;
         try
         {
@@ -161,15 +163,17 @@ public partial class Dashboard : Window
             switch (net.Observe(online, now))
             {
                 case ConnectionWatch.Change.Lost:
+                    recovery?.Cancel(); recovery = null;
                     guardSearch?.Cancel();
                     string cause = await ConnectionWatch.Diagnose();
                     if (id != generation) return;
                     data.Add(elapsed, "Alert", "Internet connection lost · " + cause);
-                    if (Notify.IsChecked == true) Toast("Internet connection lost", $"No reply from the internet for {now - net.DownSince:N0}s - the game is frozen until it returns. {cause}", timeoutMs: 15000);
+                    if (NetAlerts.IsChecked == true && Notify.IsChecked == true) Toast("Internet connection lost", $"No reply from the internet for {now - net.DownSince:N0}s - the game is frozen until it returns. {cause}", timeoutMs: 15000);
                     break;
                 case ConnectionWatch.Change.Restored:
                     data.Add(elapsed, "Alert", $"Internet connection back after {net.LastOutage:N0} s");
-                    if (Notify.IsChecked == true) Toast("Internet connection back", $"Back after {net.LastOutage:N0}s. If the game is still frozen or shows the login screen, log back in.", silent: true, timeoutMs: 8000);
+                    if (NetAlerts.IsChecked == true && Notify.IsChecked == true) Toast("Internet connection back", $"Back after {net.LastOutage:N0}s.", silent: true, timeoutMs: 8000);
+                    Recover(id);
                     break;
             }
         }
@@ -315,6 +319,7 @@ public partial class Dashboard : Window
     void Stop()
     {
         if (worker == null) return;
+        recovery?.Cancel(); recovery = null;
         guardSearch?.Cancel(); guardSearch = null;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
@@ -507,6 +512,7 @@ public partial class Dashboard : Window
                 if (!Efficiency.Test()) return 9;
                 if (!ConnectionWatch.Test()) return 14;
                 if (!IdleWatch.Test()) return 22;
+                if (!GameLogin.TestRecovery()) return 23;
                 if (!GameLogin.Test()) return 19;
                 if (!GameLogin.TestGuard()) return 20;
                 int starts = 0;

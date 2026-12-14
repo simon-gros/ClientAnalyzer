@@ -59,7 +59,7 @@ public partial class Dashboard
     GameLogin.ActivitySampler activity = new();
     void CheckIdle()
     {
-        if (smokeTest || replay != null || !firstFrame || windowGone || net.Down) return;
+        if (recovery != null || smokeTest || replay != null || !firstFrame || windowGone || net.Down) return;
         int limit = IdleLimit.SelectedIndex * 5;
         if (limit <= 0 || guardSearch != null || !idle.Tick(elapsed, limit, activity.Sample())) return;
         if (Profile == "thieving" && GuardRefresh.IsChecked == true && idle.Remaining > 0)

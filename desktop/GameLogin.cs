@@ -42,15 +42,16 @@ public sealed partial class GameLogin
     /// Runs the chain on its own thread. That thread uses physical pixels for
     /// window rects, screen copies and the cursor, even when Windows display
     /// scaling is above 100 %; the dashboard's UI thread is left alone.
-    public Task<bool> Run()
+    public Task<bool> Run(bool recovering = false)
     {
         var done = new TaskCompletionSource<bool>();
         var t = new Thread(() =>
         {
             SetThreadDpiAwarenessContext(PerMonitorAwareV2);
-            try { done.SetResult(Chain()); }
+            try { done.SetResult(Chain(recovering)); }
             catch (OperationCanceledException) { Say("Login cancelled"); done.SetResult(false); }
             catch (Exception ex) { Say("Login failed: " + ex.Message); done.SetResult(false); }
+            finally { lastShot?.Dispose(); lastShot = null; }
         }) { IsBackground = true, Name = "GameLogin" };
         t.SetApartmentState(ApartmentState.MTA);
         t.Start();
@@ -59,8 +60,9 @@ public sealed partial class GameLogin
 
     void Wait(int ms) { if (cancel.WaitHandle.WaitOne(ms)) throw new OperationCanceledException(); }
 
-    bool Chain()
+    bool Chain(bool recovering)
     {
+        cancel.ThrowIfCancellationRequested();
         // 1. Steam
         if (FindGameWindow() == IntPtr.Zero)
         {
@@ -78,6 +80,7 @@ public sealed partial class GameLogin
                 Wait(3000); // Steam finishes starting its UI
             }
             // 2. RuneScape through Steam
+            cancel.ThrowIfCancellationRequested();
             Say("Starting RuneScape from Steam");
             Process.Start(new ProcessStartInfo($"steam://rungameid/{SteamAppId}") { UseShellExecute = true });
             if (!Until(() => FindGameWindow() != IntPtr.Zero, TimeSpan.FromMinutes(4))) { Say("RuneScape did not open within 4 minutes"); return false; }
@@ -106,8 +109,16 @@ public sealed partial class GameLogin
             var words = Read(hwnd);
             if (words == null) { Wait(1500); continue; }
             var (w, h) = words.Value.Size;
-            var world = FindWorld(words.Value.Words, w, h, World);
+            cancel.ThrowIfCancellationRequested();
+            bool lobby = LobbyVisible(words.Value.Words);
+            var world = recovering && !lobby ? null : FindWorld(words.Value.Words, w, h, World);
             var login = world == null ? FindLogin(words.Value.Words) : null;
+            if (recovering && worldClicks == 0 && loginClicks == 0 && world == null && login == null && started.Elapsed.TotalSeconds > 20)
+            {
+                Say("No login or World 21 lobby detected; leaving the game alone.");
+                return false;
+            }
+            if (recovering && lobby && world == null) { clear = 0; Wait(1500); continue; }
             if (world is { } wb)
             {
                 clear = 0;
@@ -354,14 +365,18 @@ public sealed partial class GameLogin
         return words;
     }
 
-    static void Click(IntPtr hwnd, double x, double y)
+    void Click(IntPtr hwnd, double x, double y)
     {
         var p = new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
-        ClientToScreen(hwnd, ref p);
-        GetCursorPos(out var back);
+        cancel.ThrowIfCancellationRequested();
+        if (!ClientToScreen(hwnd, ref p) || GetForegroundWindow() != hwnd || WindowFromPoint(p) != hwnd || !GetCursorPos(out var back))
+            throw new InvalidOperationException("RuneScape is no longer in front");
         SetCursorPos(p.X, p.Y); Thread.Sleep(120);
         // The game wants a move over the button before the press.
         SetCursorPos(p.X + 1, p.Y); Thread.Sleep(80);
+        cancel.ThrowIfCancellationRequested();
+        if (!GetCursorPos(out var current) || current.X != p.X + 1 || current.Y != p.Y || GetForegroundWindow() != hwnd || WindowFromPoint(current) != hwnd)
+            throw new InvalidOperationException("Login click interrupted");
         mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(70);
         mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(150);
         SetCursorPos(back.X, back.Y);

@@ -72,6 +72,7 @@ public partial class Dashboard : Window
             AllAlerts.IsChecked = prefs.GetProperty("all").GetBoolean();
             SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
             NetAlerts.IsChecked = !prefs.TryGetProperty("connection", out var connection) || connection.GetBoolean();
+            if (prefs.TryGetProperty("idleLimit", out var idleLimit)) IdleLimit.SelectedIndex = Math.Clamp(idleLimit.GetInt32(), 0, 3);
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
         }
         catch (Exception e) { Warn("Could not load preferences: " + e.Message); }
@@ -81,7 +82,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -139,7 +140,7 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckConnection(); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckIdle(); CheckConnection(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
@@ -255,7 +256,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
-        efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
+        idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -410,6 +411,8 @@ public partial class Dashboard : Window
                     Pair(Rows, "Download traffic", $"{net.DownloadBytesPerSecond / 1024:N1} KB/s", Blue);
                     Pair(Rows, "Connection drops this session", net.Outages == 0 ? "—" : $"{net.Outages}  ·  last {net.LastOutage:N0} s");
                 }
+                if (worker != null && replay == null && IdleLimit.SelectedIndex > 0 && !net.Down && !windowGone)
+                    Pair(Rows, "Estimated idle time left", Time(idle.Remaining), idle.Remaining <= 60 ? Gold : Mint);
                 Pair(Rows, "XP source", data.Estimated ? "Estimated from actions" : data.SeenXp > 0 ? "Explicit gains in chat" : "No gains observed", Mint);
                 foreach (var field in data.State.OrderBy(x => x.Key)) Pair(Rows, field.Key.Replace('_', ' '), field.Value, Blue);
             }
@@ -496,6 +499,7 @@ public partial class Dashboard : Window
                 if (!Session.TestTrend()) return 13;
                 if (!Efficiency.Test()) return 9;
                 if (!ConnectionWatch.Test()) return 14;
+                if (!IdleWatch.Test()) return 22;
                 if (!GameLogin.Test()) return 19;
                 if (!GameLogin.TestGuard()) return 20;
                 int starts = 0;

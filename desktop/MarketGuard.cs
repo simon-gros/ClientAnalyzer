@@ -98,8 +98,9 @@ public sealed partial class GameLogin
         catch { bmp.Dispose(); throw; }
     }
 
-    public static string StartThieving(CancellationToken token)
+    public static string StartThieving(CancellationToken token, out bool clicked)
     {
+        clicked = false;
         var old = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
         try
         {
@@ -151,6 +152,7 @@ public sealed partial class GameLogin
                     if (Interrupted() || WindowFromPoint(at) != game) return stopped;
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                     try { Thread.Sleep(65); } finally { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+                    clicked = true;
                     return "Clicked Pickpocket Menaphos market guard once.";
                 }
                 return "No confirmed Pickpocket Menaphos market guard tooltip. No click sent.";

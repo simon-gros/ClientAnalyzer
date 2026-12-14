@@ -61,7 +61,14 @@ public partial class Dashboard
     {
         if (smokeTest || replay != null || !firstFrame || windowGone || net.Down) return;
         int limit = IdleLimit.SelectedIndex * 5;
-        if (limit <= 0 || muted || !idle.Tick(elapsed, limit, activity.Sample())) return;
+        if (limit <= 0 || guardSearch != null || !idle.Tick(elapsed, limit, activity.Sample())) return;
+        if (Profile == "thieving" && GuardRefresh.IsChecked == true && idle.Remaining > 0)
+        {
+            data.Add(elapsed, "System", "Idle timer: checking for a Menaphos market guard.");
+            FindGuard(generation, refresh: true);
+            return;
+        }
+        if (muted) return;
         string message = $"About {idle.Remaining}s left on the estimated {limit}-minute idle timer. Interact with RuneScape now.";
         data.Add(elapsed, "Alert", message);
         if (Notify.IsChecked == true) Toast("RuneScape idle warning", message, timeoutMs: 15000);

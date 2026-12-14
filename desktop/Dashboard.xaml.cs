@@ -72,6 +72,7 @@ public partial class Dashboard : Window
             AllAlerts.IsChecked = prefs.GetProperty("all").GetBoolean();
             SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
             NetAlerts.IsChecked = !prefs.TryGetProperty("connection", out var connection) || connection.GetBoolean();
+            GuardRefresh.IsChecked = !prefs.TryGetProperty("guardRefresh", out var refresh) || refresh.GetBoolean();
             if (prefs.TryGetProperty("idleLimit", out var idleLimit)) IdleLimit.SelectedIndex = Math.Clamp(idleLimit.GetInt32(), 0, 3);
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
         }
@@ -82,7 +83,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { guardRefresh = GuardRefresh.IsChecked == true, idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -136,6 +137,8 @@ public partial class Dashboard : Window
         Closing += (_, _) => { closing = true; login?.Cancel(); showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
+        GuardRefresh.Unchecked += (_, _) => guardSearch?.Cancel();
+        IdleLimit.SelectionChanged += (_, _) => guardSearch?.Cancel();
         Login.Click += (_, _) => LogIn();
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
@@ -158,6 +161,7 @@ public partial class Dashboard : Window
             switch (net.Observe(online, now))
             {
                 case ConnectionWatch.Change.Lost:
+                    guardSearch?.Cancel();
                     string cause = await ConnectionWatch.Diagnose();
                     if (id != generation) return;
                     data.Add(elapsed, "Alert", "Internet connection lost · " + cause);
@@ -204,18 +208,21 @@ public partial class Dashboard : Window
     }
 
     System.Threading.CancellationTokenSource? guardSearch;
-    async void FindGuard(int id)
+    async void FindGuard(int id, bool refresh = false)
     {
-        if (smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
+        if (net.Down || smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
         using var search = new System.Threading.CancellationTokenSource();
         guardSearch = search;
         Subtitle.Text = "Looking for a Menaphos market guard. Move the mouse to interrupt.";
         string result;
-        try { result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token)); }
+        bool clicked = false;
+        try { result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked)); }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { result = "Guard search failed: " + ex.Message; }
         finally { if (guardSearch == search) guardSearch = null; }
-        if (id != generation || closing) return;
+        if (id != generation || closing || search.IsCancellationRequested) return;
+        if (clicked) idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
+        else if (refresh && Notify.IsChecked == true) Toast("Thieving needs attention", result, timeoutMs: 15000);
         Subtitle.Text = result;
         data.Add(elapsed, "System", result);
     }

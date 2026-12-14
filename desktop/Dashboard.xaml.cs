@@ -259,6 +259,7 @@ public partial class Dashboard : Window
         nextSearch = elapsed + 12;
         if (clicked)
         {
+            if (!guardClicked) nextMetricsCheck = watch.Elapsed.TotalSeconds + 1;
             guardClicked = true;
             idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
             // A guard may move before the first successful pickpocket. A stall retry

@@ -99,12 +99,18 @@ public partial class Dashboard
         Closing += (_, _) => TraceRun("CLOSED");
         Login.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
-    async void OnPick()
+    double nextMetricsCheck;
+    void OnPick()
     {
         if (smokeTest || replay != null || worker == null || !guardClicked || Profile != "thieving") return;
         lastProgress = elapsed; rotations = 0;
         if (firstPick == null) { firstPick = testClock.Elapsed.TotalSeconds; TraceRun("FIRST_PICK"); }
-        if (metricsChecked || metricsJob != null || guardSearch != null || recovery != null) return;
+        EnsureMetrics();
+    }
+    async void EnsureMetrics()
+    {
+        if (metricsChecked || metricsJob != null || guardSearch != null || recovery != null || net.Down || windowGone || closing) return;
+        nextMetricsCheck = elapsed + 4;
         int id = generation;
         using var job = new CancellationTokenSource(); metricsJob = job;
         try
@@ -115,7 +121,7 @@ public partial class Dashboard
             TraceRun("METRICS " + result); data.Add(elapsed, "System", "RuneMetrics: " + result);
             startedMetrics = result.StartsWith("Start clicked");
             if (startedMetrics) data.ObserveMetrics(prior ?? 0, false);
-            metricsChecked = startedMetrics || result.StartsWith("No play");
+            metricsChecked = startedMetrics || (result.StartsWith("No play") && data.Measured);
         }
         catch (Exception ex) { TraceRun("METRICS " + ex.Message); }
         finally { if (metricsJob == job) metricsJob = null; }
@@ -127,6 +133,9 @@ public partial class Dashboard
         if (timedPlaytest && firstPick.HasValue && now - firstPick.Value >= 3601) { TraceRun("COMPLETE"); Close(); return; }
         if ((!firstPick.HasValue && now > 360) || (firstPick.HasValue && (worker == null || data.Deaths > 0))) { TraceRun("HALTED"); Close(); return; }
         if (worker == null || replay != null || !firstFrame || closing) return;
+        // A paused panel cannot supply the first gain and chat OCR may be silent.
+        // Check the play glyph independently; a guard click is not a confirmed pick.
+        if (guardClicked && !metricsChecked && elapsed >= nextMetricsCheck) EnsureMetrics();
         if (now >= nextSample)
         {
             nextSample = now + 5;

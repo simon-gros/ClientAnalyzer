@@ -24,9 +24,11 @@ public sealed partial class GameLogin
             var text = string.Concat(Ocr(padded, 2).Select(x => x.Text)).Replace(",", "").Replace(".", "");
             return long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long xp) ? xp : null;
         }
-        long? skill = ReadRow(248), total = ReadRow(107);
-        if (skill == null || total == null || skill != total) return null;
-        return skill;
+        long? total = ReadRow(107);
+        if (total == null) return null;
+        // A newly started panel can place Thieving directly below Total.
+        // Older panels may retain three intervening rows. Never use GP alone.
+        return ReadRow(154) == total || ReadRow(248) == total ? total : null;
     }
     static bool MetricsHeader(Drawing.Bitmap image)
     {

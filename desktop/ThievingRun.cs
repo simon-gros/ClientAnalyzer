@@ -32,8 +32,9 @@ public sealed partial class GameLogin
         if (image.Width < 812 || image.Height < 727) return false;
         return MetricsHeader(image);
     }
-    internal static string StartMetrics(CancellationToken token)
+    internal static string StartMetrics(CancellationToken token, out long? prior)
     {
+        prior = null;
         var old = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
         try
         {
@@ -43,6 +44,7 @@ public sealed partial class GameLogin
             using var panel = ScreenPatch(rect);
             if (!MetricsVisible(panel)) return "Metrics header not found";
             if (!PlayGlyph(panel)) return "No play triangle; left controls unchanged";
+            prior = ThievingXp(panel);
             var p = new POINT { X = origin.X + 726, Y = origin.Y + 690 };
             if (token.IsCancellationRequested || !GetCursorPos(out var back) || !GameAt(game, p) || GetForegroundWindow() != game || !SetCursorPos(p.X, p.Y)) return "Start interrupted";
             try
@@ -106,10 +108,13 @@ public partial class Dashboard
         using var job = new CancellationTokenSource(); metricsJob = job;
         try
         {
-            string result = await Task.Run(() => GameLogin.StartMetrics(job.Token));
+            long? prior = null;
+            string result = await Task.Run(() => GameLogin.StartMetrics(job.Token, out prior));
             if (generation != id || job.IsCancellationRequested) return;
             TraceRun("METRICS " + result); data.Add(elapsed, "System", "RuneMetrics: " + result);
-            metricsChecked = result.StartsWith("Start clicked") || result.StartsWith("No play");
+            startedMetrics = result.StartsWith("Start clicked");
+            if (startedMetrics) data.ObserveMetrics(prior ?? 0, false);
+            metricsChecked = startedMetrics || result.StartsWith("No play");
         }
         catch (Exception ex) { TraceRun("METRICS " + ex.Message); }
         finally { if (metricsJob == job) metricsJob = null; }
@@ -124,7 +129,7 @@ public partial class Dashboard
         if (now >= nextSample)
         {
             nextSample = now + 5;
-            TraceRun($"SAMPLE actions={data.Actions} coins={data.Coins} stuns={data.Stuns} down={net.Down} gap={(int)(elapsed-lastProgress)}");
+            TraceRun($"SAMPLE actions={data.Actions} chatActions={data.ChatActions} measured={data.Measured} fresh={FreshXp} coins={data.Coins} stuns={data.Stuns} down={net.Down} gap={(int)(elapsed-lastProgress)}");
         }
         if (guardSearch != null || recovery != null || metricsJob != null || net.Down || windowGone || clientWatch.Pending || !gap.Healthy(elapsed) || elapsed < nextSearch || elapsed - lastProgress < 12 || data.Deaths > 0) return;
         nextSearch = elapsed + 15;

@@ -39,6 +39,7 @@ public partial class Dashboard
         void Report(string text)
         {
             if (!Current()) return;
+            TraceRun("RECOVERY " + text);
             Subtitle.Text = "Recovery: " + text;
             data.Add(elapsed, "System", Subtitle.Text);
         }

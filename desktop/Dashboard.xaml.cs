@@ -306,6 +306,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
+        startedMetrics = metricsMissing = false;
         observedXp = null; xpReadAt = double.NegativeInfinity;
         guardClicked = metricsChecked = false; lastProgress = nextSearch = 0; firstPick = null;
         clientWatch = new(); gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
@@ -369,6 +370,14 @@ public partial class Dashboard : Window
         if (closing) return;
         Controls(true); Status.Text = "●   Stopped"; Subtitle.Text = "Session ended · Starting a new session clears these totals."; data.Sample(elapsed); Refresh();
     }
+    void CheckXpGoal()
+    {
+        if (!goalReached && goal > 0 && data.Xp >= goal)
+        {
+            goalReached = true; data.Add(elapsed, "Goal", "Session XP goal reached");
+            if (replay == null && Notify.IsChecked == true && (!IsVisible || ForegroundAlerts.IsChecked == true)) Toast("XP goal reached", $"{Num(data.Xp)} XP" + (data.Estimated ? " (estimated)" : ""));
+        }
+    }
     void Record(string line)
     {
         var f = line.Split('\t'); if (f.Length < 2) return;
@@ -413,14 +422,14 @@ public partial class Dashboard : Window
         }
         if (f[0] == "line")
         {
-            int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
+            int stuns = data.Stuns, actions = data.ChatActions, deaths = data.Deaths;
             if (data.Line(f[2], elapsed))
             {
                 if (!FreshXp) PickpocketGain();
-                if ((!metricsChecked || !FreshXp) && (data.Actions != actions || f[2].Contains("455 coins"))) OnPick();
+                if ((!metricsChecked || !FreshXp) && (data.ChatActions != actions || f[2].Contains("455 coins"))) OnPick();
             }
             if (data.Deaths != deaths || data.Stuns != stuns) gap.Disarm();
-            if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
+            if (data.Deaths != deaths || (retryingStun && !FreshXp && data.ChatActions != actions))
             {
                 guardSearch?.Cancel();
                 if (retryingStun) Subtitle.Text = data.Deaths != deaths ? "Stun retry cancelled: death." : "Pickpocketing resumed; retry cancelled.";
@@ -431,11 +440,7 @@ public partial class Dashboard : Window
                 guardSearch?.Cancel(); guardSearch = null;
                 FindGuard(generation, refresh: true, stun: true);
             }
-            if (!goalReached && goal > 0 && data.Xp >= goal)
-            {
-                goalReached = true; data.Add(elapsed, "Goal", "Session XP goal reached");
-                if (replay == null && Notify.IsChecked == true && (!IsVisible || ForegroundAlerts.IsChecked == true)) Toast("XP goal reached", $"{Num(data.Xp)} XP" + (data.Estimated ? " (estimated)" : ""));
-            }
+            CheckXpGoal();
         }
         if (f[0] == "alert" && f.Length >= 5)
         {
@@ -492,7 +497,7 @@ public partial class Dashboard : Window
                     Pair(Rows, "Time to goal at current rate", data.Xp >= goal ? "Reached" : hourly == 0 ? "—" : Time(Math.Min(1e9, (goal - data.Xp) * 3600 / hourly)));
                 }
                 Pair(Rows, "XP per action", data.Xp == 0 || data.Actions == 0 ? "—" : (data.Xp / data.Actions).ToString("N1"));
-                Pair(Rows, "Successful actions", Num(data.Actions)); Pair(Rows, "Average seconds per action", data.Actions == 0 ? "—" : (elapsed / data.Actions).ToString("N1"));
+                Pair(Rows, data.PicksFromXp ? "Picks inferred from XP" : "Successful actions", Num(data.Actions)); Pair(Rows, "Average seconds per action", data.Actions == 0 ? "—" : (elapsed / data.Actions).ToString("N1"));
                 Pair(Rows, "Kills / hour", Rate(data.Kills)); Pair(Rows, "Deaths", Num(data.Deaths)); Pair(Rows, "Stuns", Num(data.Stuns)); Pair(Rows, "Profile alerts", muted ? $"{Num(data.Alerts)} · notifications paused" : Num(data.Alerts), muted ? Gold : White);
                 if (replay == null && worker != null && NetAlerts.IsChecked == true)
                 {
@@ -503,14 +508,14 @@ public partial class Dashboard : Window
                 if (worker != null && replay == null && IdleLimit.SelectedIndex > 0 && !net.Down && !windowGone)
                     Pair(Rows, "Estimated idle time left", Time(idle.Remaining), idle.Remaining <= 60 ? Gold : Mint);
                 if (FreshXp) Pair(Rows, "RuneMetrics XP", $"{observedXp:N0}", Mint);
-                Pair(Rows, "XP source", data.Estimated ? "Estimated from actions" : data.SeenXp > 0 ? "Explicit gains in chat" : "No gains observed", Mint);
+                Pair(Rows, "XP source", data.Measured ? (FreshXp ? "RuneMetrics" : "Last verified RuneMetrics reading") : data.Estimated ? "Estimated from actions" : data.SeenXp > 0 ? "Explicit gains in chat" : "No gains observed", Mint);
                 foreach (var field in data.State.OrderBy(x => x.Key)) Pair(Rows, field.Key.Replace('_', ' '), field.Value, Blue);
             }
             if (page == 3) Events(Rows, 250);
             return;
         }
         string[] values = [Rate(data.Xp), Rate(data.Coins), Rate(data.Actions), Num(data.Drops)];
-        string[] captions = [data.Xp == 0 ? "No XP signal" : $"{Num(data.Xp)} XP · {(data.Estimated ? "estimated" : "observed")}", $"{Num(data.Coins)} collected", $"{Num(data.Actions)} successful", $"{Num(data.Loot.Count)} unique items"];
+        string[] captions = [data.Xp == 0 ? "No XP signal" : $"{Num(data.Xp)} XP · {(data.Measured && !FreshXp ? "last verified" : data.Estimated ? "estimated" : "observed")}", $"{Num(data.Coins)} collected", data.PicksFromXp ? $"{Num(data.Actions)} inferred from XP" : $"{Num(data.Actions)} successful", $"{Num(data.Loot.Count)} unique items"];
         for (int i = 0; i < 4; i++) { numbers[i].Text = values[i]; notes[i].Text = captions[i]; notes[i].ToolTip = captions[i]; }
         Performance.Children.Clear();
         Pair(Performance, "Coins per action", data.Actions == 0 || data.Coins == 0 ? "—" : (data.Coins / (double)data.Actions).ToString("N1"), Gold, 20);

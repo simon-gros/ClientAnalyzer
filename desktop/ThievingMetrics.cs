@@ -39,8 +39,19 @@ public sealed partial class GameLogin
         try
         {
             var game = FindGameWindow(); var origin = new POINT();
-            if (game == IntPtr.Zero || IsIconic(game) || GetForegroundWindow() != game || !ClientToScreen(game, ref origin)) return null;
-            if (!GameAt(game, new POINT { X = origin.X + 100, Y = origin.Y + 260 })) return null;
+            if (game == IntPtr.Zero || IsIconic(game) || IsHungAppWindow(game) || !ClientToScreen(game, ref origin)) return null;
+            if (GetForegroundWindow() != game || !GameAt(game, new POINT { X = origin.X + 100, Y = origin.Y + 260 }))
+            {
+                // Capture only the panel when another window covers the game.
+                using var panel = new Drawing.Bitmap(460, 290);
+                using (var g = Drawing.Graphics.FromImage(panel))
+                {
+                    var dc = g.GetHdc();
+                    try { if (!PrintWindow(game, dc, 3)) return null; }
+                    finally { g.ReleaseHdc(dc); }
+                }
+                return ThievingXp(panel);
+            }
             using var frame = ScreenPatch(new Drawing.Rectangle(origin.X, origin.Y, 460, 290));
             return ThievingXp(frame);
         }
@@ -50,7 +61,7 @@ public sealed partial class GameLogin
 
 public partial class Dashboard
 {
-    bool readingXp;
+    bool readingXp, startedMetrics, metricsMissing;
     double xpReadAt = double.NegativeInfinity;
     long? observedXp;
     bool FreshXp => elapsed - xpReadAt < 3;
@@ -62,8 +73,20 @@ public partial class Dashboard
         try
         {
             var xp = await Task.Run(GameLogin.ReadThievingXp);
-            if (id != generation || worker == null || !xp.HasValue || closing) return;
-            if (observedXp.HasValue && (xp.Value < observedXp.Value || xp.Value - observedXp.Value > Math.Max(2000, (elapsed - xpReadAt) * 1000))) return;
+            if (id != generation || worker == null || closing || recovery != null || net.Down) return;
+            if (!xp.HasValue || (observedXp.HasValue && (xp.Value < observedXp.Value || xp.Value - observedXp.Value > Math.Max(2000, (elapsed - xpReadAt) * 1000))))
+            {
+                if (!metricsMissing && observedXp.HasValue && elapsed - xpReadAt >= 5)
+                {
+                    metricsMissing = true;
+                    TraceRun(xp.HasValue ? "XP_REJECTED " + xp.Value : "XP_UNREADABLE");
+                    data.Add(elapsed, "Capture", "RuneMetrics unavailable. Holding last measured XP; using chat for activity only.");
+                }
+                return;
+            }
+            if (metricsMissing) { TraceRun("XP_RESTORED"); data.Add(elapsed, "Capture", "RuneMetrics readings restored."); metricsMissing = false; }
+            data.ObserveMetrics(xp.Value, startedMetrics);
+            CheckXpGoal();
             bool gain = observedXp.HasValue && xp.Value > observedXp.Value;
             TraceRun("METRIC_XP " + xp.Value);
             xpReadAt = elapsed; observedXp = xp;

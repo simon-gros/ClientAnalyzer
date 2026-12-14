@@ -28,11 +28,13 @@ public sealed partial class GameLogin
 public partial class Dashboard
 {
     CancellationTokenSource? recovery;
-    async void Recover(int id)
+    async void Recover(int id, ClientScreen screen = ClientScreen.Unknown)
     {
         if (recovery != null || smokeTest || replay != null || worker == null || closing || AutoRecover.IsChecked != true) return;
         using var run = new CancellationTokenSource();
         recovery = run;
+        guardSearch?.Cancel(); gap.Disarm();
+        bool joined = false;
         bool Current() => recovery == run && !run.IsCancellationRequested && id == generation && worker != null && !closing && !net.Down;
         void Report(string text)
         {
@@ -42,11 +44,20 @@ public partial class Dashboard
         }
         try
         {
-            Report("Waiting for a stable connection");
-            await Task.Delay(5000, run.Token);
-            if (!Current() || !await new ConnectionWatch().ProbeInternet() || !Current()) return;
+            if (screen == ClientScreen.Unknown)
+            {
+                Report("Waiting for a stable connection");
+                await Task.Delay(5000, run.Token);
+            }
+            else Report(screen switch
+            {
+                ClientScreen.Closed => "Client closed. Restarting through Steam.",
+                ClientScreen.Lobby => "Lobby detected. Returning to World 21.",
+                _ => "Login screen detected. Signing back in."
+            });
+            if (!Current() || !await ConnectionWatch.Reachable() || !Current()) return;
             var reader = new GameLogin(new Progress<string>(Report), run.Token);
-            bool joined = await reader.Run(recovering: true);
+            joined = await reader.Run(recovering: true);
             if (!Current()) return;
             if (!joined)
             {
@@ -60,6 +71,13 @@ public partial class Dashboard
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Report(ex.Message); }
-        finally { if (recovery == run) recovery = null; }
+        finally
+        {
+            if (recovery == run)
+            {
+                clientWatch.Cooldown(elapsed, joined);
+                recovery = null;
+            }
+        }
     }
 }

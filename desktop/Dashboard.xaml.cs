@@ -139,7 +139,7 @@ public partial class Dashboard : Window
         Closing += (_, _) => { closing = true; login?.Cancel(); showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
-        AutoRecover.Unchecked += (_, _) => recovery?.Cancel();
+        AutoRecover.Unchecked += (_, _) => { recovery?.Cancel(); clientWatch = new(); };
         ResumeStun.Unchecked += (_, _) => { if (retryingStun) guardSearch?.Cancel(); };
         GuardRefresh.Unchecked += (_, _) => guardSearch?.Cancel();
         IdleLimit.SelectionChanged += (_, _) => guardSearch?.Cancel();
@@ -147,7 +147,7 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckClient(); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
@@ -220,7 +220,7 @@ public partial class Dashboard : Window
     bool retryingStun;
     async void FindGuard(int id, bool refresh = false, bool stun = false, bool stalled = false)
     {
-        if (net.Down || smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
+        if ((AutoRecover.IsChecked == true && clientWatch.Pending) || net.Down || smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
         using var search = new System.Threading.CancellationTokenSource();
         guardSearch = search;
         retryingStun = stun;
@@ -293,7 +293,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
-        gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
+        clientWatch = new(); gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -542,6 +542,7 @@ public partial class Dashboard : Window
             if (GameLogin.FindLogin(words) == null) words.AddRange(GameLogin.NumbersByStars(shot, 21));
             var lines = words.Select(w => $"{w.X:0},{w.Y:0} {w.W:0}x{w.H:0} {w.Text}").ToList();
             lines.Add("self-test: " + GameLogin.Test());
+            lines.Add("screen: " + GameLogin.InspectFrame(shot));
             lines.Add("stars: " + string.Join(" ", GameLogin.FindStars(shot).Select(r => $"{r.X},{r.Y} {r.Width}x{r.Height}")));
             lines.Add("login: " + GameLogin.FindLogin(words));
             lines.Add("world: " + GameLogin.FindWorld(words, shot.Width, shot.Height, 21));
@@ -568,6 +569,7 @@ public partial class Dashboard : Window
                 if (!ConnectionWatch.Test()) return 14;
                 if (!IdleWatch.Test()) return 22;
                 if (!GameLogin.TestRecovery()) return 23;
+                if (!ClientWatch.Test()) return 26;
                 if (!PickpocketWatch.Test() || !GameLogin.TestScene()) return 25;
                 var stunned = new Session("thieving", 0);
                 stunned.Line("[01:23:45] You have been stunned.", 1);

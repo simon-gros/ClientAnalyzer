@@ -64,8 +64,10 @@ public sealed partial class GameLogin
     {
         cancel.ThrowIfCancellationRequested();
         // 1. Steam
-        if (FindGameWindow() == IntPtr.Zero)
+        bool launching = FindGameWindow() == IntPtr.Zero;
+        if (launching)
         {
+            if (recovering && ClientRunning()) { Say("Client still running; waiting for its window."); return false; }
             if (!SteamSignedIn())
             {
                 if (Process.GetProcessesByName("steam").Length == 0)
@@ -81,6 +83,7 @@ public sealed partial class GameLogin
             }
             // 2. RuneScape through Steam
             cancel.ThrowIfCancellationRequested();
+            if (recovering && ClientRunning()) return false;
             Say("Starting RuneScape from Steam");
             Process.Start(new ProcessStartInfo($"steam://rungameid/{SteamAppId}") { UseShellExecute = true });
             if (!Until(() => FindGameWindow() != IntPtr.Zero, TimeSpan.FromMinutes(4))) { Say("RuneScape did not open within 4 minutes"); return false; }
@@ -88,6 +91,8 @@ public sealed partial class GameLogin
         // 3. Maximize and bring to the front
         var hwnd = FindGameWindow();
         if (hwnd == IntPtr.Zero) { Say("The game window closed"); return false; }
+        cancel.ThrowIfCancellationRequested();
+        if (recovering && IsIconic(hwnd)) return false;
         Say("Maximizing the game window");
         if (!IsZoomed(hwnd)) ShowWindow(hwnd, SwMaximize);
         Front(hwnd);
@@ -103,7 +108,12 @@ public sealed partial class GameLogin
         {
             cancel.ThrowIfCancellationRequested();
             hwnd = FindGameWindow();
-            if (hwnd == IntPtr.Zero) { Wait(1500); continue; }
+            if (hwnd == IntPtr.Zero)
+            {
+                if (recovering && !ClientRunning()) { Say("Client closed during login."); return false; }
+                Wait(1500); continue;
+            }
+            if (recovering && IsIconic(hwnd)) return false;
             if (!IsZoomed(hwnd)) ShowWindow(hwnd, SwMaximize);
             Front(hwnd);
             var words = Read(hwnd);
@@ -112,8 +122,8 @@ public sealed partial class GameLogin
             cancel.ThrowIfCancellationRequested();
             bool lobby = LobbyVisible(words.Value.Words);
             var world = recovering && !lobby ? null : FindWorld(words.Value.Words, w, h, World);
-            var login = world == null ? FindLogin(words.Value.Words) : null;
-            if (recovering && worldClicks == 0 && loginClicks == 0 && world == null && login == null && started.Elapsed.TotalSeconds > 20)
+            var login = world == null ? (recovering ? LoginButton(words.Value.Words, w, h) : FindLogin(words.Value.Words)) : null;
+            if (recovering && worldClicks == 0 && loginClicks == 0 && world == null && login == null && started.Elapsed.TotalSeconds > (launching ? 120 : 20))
             {
                 Say("No login or World 21 lobby detected; leaving the game alone.");
                 return false;
@@ -218,11 +228,16 @@ public sealed partial class GameLogin
 
     public static IntPtr FindGameWindow()
     {
-        foreach (var p in Process.GetProcessesByName(GameExe))
+        var clients = Process.GetProcessesByName(GameExe);
+        try
         {
-            var h = p.MainWindowHandle;
-            if (h != IntPtr.Zero && IsWindowVisible(h)) return h;
+            foreach (var p in clients)
+            {
+                var h = p.MainWindowHandle;
+                if (h != IntPtr.Zero && IsWindowVisible(h)) return h;
+            }
         }
+        finally { foreach (var p in clients) p.Dispose(); }
         return IntPtr.Zero;
     }
 

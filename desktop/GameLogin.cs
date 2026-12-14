@@ -103,7 +103,14 @@ public sealed partial class GameLogin
         var started = Stopwatch.StartNew();
         int loginClicks = 0, worldClicks = 0;
         var lastClick = Stopwatch.StartNew();
-        int clear = 0;
+        int clear = 0, focusRetries = 0;
+        bool RetryFocus()
+        {
+            if (++focusRetries > 5) { Say("RuneScape is covered or out of focus. Bring it to the front and retry."); return false; }
+            Say("Waiting for RuneScape focus; reading the screen again");
+            Wait(1000);
+            return true;
+        }
         while (started.Elapsed < TimeSpan.FromMinutes(4))
         {
             cancel.ThrowIfCancellationRequested();
@@ -116,6 +123,11 @@ public sealed partial class GameLogin
             if (recovering && IsIconic(hwnd)) return false;
             if (!IsZoomed(hwnd)) ShowWindow(hwnd, SwMaximize);
             Front(hwnd);
+            if (GetForegroundWindow() != hwnd)
+            {
+                if (!RetryFocus()) return false;
+                continue;
+            }
             var words = Read(hwnd);
             if (words == null) { Wait(1500); continue; }
             var (w, h) = words.Value.Size;
@@ -136,7 +148,8 @@ public sealed partial class GameLogin
                 {
                     if (worldClicks >= 3) { SaveLastShot(); Say($"World {World} did not respond to 3 clicks"); return false; }
                     Say($"Choosing world {World}");
-                    Click(hwnd, wb.Cx, wb.Cy); worldClicks++; lastClick.Restart();
+                    if (!Click(hwnd, wb.Cx, wb.Cy)) { if (!RetryFocus()) return false; continue; }
+                    focusRetries = 0; worldClicks++; lastClick.Restart();
                 }
             }
             else if (login is { } lb)
@@ -146,7 +159,8 @@ public sealed partial class GameLogin
                 {
                     if (loginClicks >= 3) { Say("The Login button did not respond to 3 clicks"); return false; }
                     Say("Clicking Login");
-                    Click(hwnd, lb.Cx, lb.Cy); loginClicks++; lastClick.Restart();
+                    if (!Click(hwnd, lb.Cx, lb.Cy)) { if (!RetryFocus()) return false; continue; }
+                    focusRetries = 0; loginClicks++; lastClick.Restart();
                 }
             }
             else if (worldClicks > 0 && ++clear >= 3)
@@ -380,21 +394,23 @@ public sealed partial class GameLogin
         return words;
     }
 
-    void Click(IntPtr hwnd, double x, double y)
+    bool Click(IntPtr hwnd, double x, double y)
     {
         var p = new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
         cancel.ThrowIfCancellationRequested();
-        if (!ClientToScreen(hwnd, ref p) || GetForegroundWindow() != hwnd || WindowFromPoint(p) != hwnd || !GetCursorPos(out var back))
-            throw new InvalidOperationException("RuneScape is no longer in front");
+        if (!ClientToScreen(hwnd, ref p) || GetForegroundWindow() != hwnd || !GetCursorPos(out var back))
+            return false;
+        if (!GameAt(hwnd, p)) return false;
         SetCursorPos(p.X, p.Y); Thread.Sleep(120);
         // The game wants a move over the button before the press.
         SetCursorPos(p.X + 1, p.Y); Thread.Sleep(80);
         cancel.ThrowIfCancellationRequested();
-        if (!GetCursorPos(out var current) || current.X != p.X + 1 || current.Y != p.Y || GetForegroundWindow() != hwnd || WindowFromPoint(current) != hwnd)
+        if (!GetCursorPos(out var current) || current.X != p.X + 1 || current.Y != p.Y || GetForegroundWindow() != hwnd || !GameAt(hwnd, current))
             throw new InvalidOperationException("Login click interrupted");
         mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(70);
         mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(150);
         SetCursorPos(back.X, back.Y);
+        return true;
     }
 
     const int SwMaximize = 3, SwRestore = 9;

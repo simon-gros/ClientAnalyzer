@@ -12,6 +12,15 @@ public sealed partial class GameLogin
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
 
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    static bool GameAt(IntPtr game, POINT point)
+    {
+        // WindowFromPoint can return the child render surface. GA_ROOT stops
+        // at the top-level window, not the owner of a separate popup.
+        var hit = WindowFromPoint(point);
+        return hit != IntPtr.Zero && (hit == game || GetAncestor(hit, 2) == game);
+    }
+
     // Group gold pixels into small tiles, then rank compact clusters near the player.
     // These are hover suggestions only. Colour alone never authorizes a click.
     static IEnumerable<Drawing.Point> GoldTargets(Drawing.Bitmap image)
@@ -192,13 +201,13 @@ public sealed partial class GameLogin
                     token.ThrowIfCancellationRequested();
                     if (Interrupted()) return stopped;
                     var at = new POINT { X = origin.X + p.X, Y = origin.Y + p.Y };
-                    if (WindowFromPoint(at) != game || !SetCursorPos(at.X, at.Y)) continue;
+                    if (!GameAt(game, at) || !SetCursorPos(at.X, at.Y)) continue;
                     expected = at;
                     Pause(420);
                     var region = Drawing.Rectangle.Intersect(bounds, new Drawing.Rectangle(at.X - 420, at.Y - 100, 840, 200));
                     bool Confirmed()
                     {
-                        if (Interrupted() || WindowFromPoint(at) != game) return false;
+                        if (Interrupted() || !GameAt(game, at)) return false;
                         using var tip = ScreenPatch(region);
                         bool match = ReadGuard(tip);
                         SaveCandidate(tip, match);
@@ -209,7 +218,7 @@ public sealed partial class GameLogin
                     Pause(100);
                     if (!Confirmed()) continue;
                     token.ThrowIfCancellationRequested();
-                    if (Interrupted() || WindowFromPoint(at) != game || IsHungAppWindow(game)) return stopped;
+                    if (Interrupted() || !GameAt(game, at) || IsHungAppWindow(game)) return stopped;
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                     try { Thread.Sleep(65); } finally { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
                     clicked = true;

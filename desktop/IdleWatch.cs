@@ -48,7 +48,7 @@ public sealed partial class GameLogin
             bool changed = input.Tick != stamp;
             previous = cursor; stamp = input.Tick;
             return changed && game != IntPtr.Zero && !IsIconic(game) &&
-                (moved ? WindowFromPoint(cursor) == game : GetForegroundWindow() == game);
+                (moved ? GameAt(game, cursor) : GetForegroundWindow() == game);
         }
     }
 }

@@ -41,7 +41,7 @@ internal sealed class Session(string profile, double xpPerAction)
         if (coins.Success) { Coins += Number(coins.Groups[1].Value); kind = "Coins"; }
         bool killed = Match(s, @"^you (?:have killed|defeated|killed)\b").Success;
         if (killed) { Kills++; kind = "Kill"; }
-        if (Match(s, @"^you(?:'ve| have| are|'re) been stunned|^you(?: are|'re) stunned").Success) { Stuns++; kind = "Stun"; }
+        if (Match(s, @"^you(?:(?:['\u2019]?ve| have) been| are|['\u2019]re) stunned\b").Success) { Stuns++; kind = "Stun"; }
         if (Match(s, @"^(?:oh dear, )?you (?:are dead|have died|died)").Success) { Deaths++; kind = "Death"; }
         bool action = profile switch
         {

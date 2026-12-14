@@ -73,6 +73,7 @@ public partial class Dashboard : Window
             SaveHistory.IsChecked = prefs.TryGetProperty("history", out var save) && save.GetBoolean();
             NetAlerts.IsChecked = !prefs.TryGetProperty("connection", out var connection) || connection.GetBoolean();
             AutoRecover.IsChecked = !prefs.TryGetProperty("autoRecover", out var auto) || auto.GetBoolean();
+            ResumeStun.IsChecked = !prefs.TryGetProperty("resumeStun", out var resume) || resume.GetBoolean();
             GuardRefresh.IsChecked = !prefs.TryGetProperty("guardRefresh", out var refresh) || refresh.GetBoolean();
             if (prefs.TryGetProperty("idleLimit", out var idleLimit)) IdleLimit.SelectedIndex = Math.Clamp(idleLimit.GetInt32(), 0, 3);
             Ocr.SelectedIndex = Math.Clamp(prefs.GetProperty("ocr").GetInt32(), 0, 2);
@@ -84,7 +85,7 @@ public partial class Dashboard : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Preferences)!);
-            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { autoRecover = AutoRecover.IsChecked == true, guardRefresh = GuardRefresh.IsChecked == true, idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
+            File.WriteAllText(Preferences, System.Text.Json.JsonSerializer.Serialize(new { resumeStun = ResumeStun.IsChecked == true, autoRecover = AutoRecover.IsChecked == true, guardRefresh = GuardRefresh.IsChecked == true, idleLimit = IdleLimit.SelectedIndex, history = SaveHistory.IsChecked == true, notifications = Notify.IsChecked == true, foreground = ForegroundAlerts.IsChecked == true, all = AllAlerts.IsChecked == true, connection = NetAlerts.IsChecked == true, ocr = Ocr.SelectedIndex }));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -139,6 +140,7 @@ public partial class Dashboard : Window
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
         AutoRecover.Unchecked += (_, _) => recovery?.Cancel();
+        ResumeStun.Unchecked += (_, _) => { if (retryingStun) guardSearch?.Cancel(); };
         GuardRefresh.Unchecked += (_, _) => guardSearch?.Cancel();
         IdleLimit.SelectionChanged += (_, _) => guardSearch?.Cancel();
         Login.Click += (_, _) => LogIn();
@@ -212,18 +214,31 @@ public partial class Dashboard : Window
     }
 
     System.Threading.CancellationTokenSource? guardSearch;
-    async void FindGuard(int id, bool refresh = false)
+    bool retryingStun;
+    async void FindGuard(int id, bool refresh = false, bool stun = false)
     {
         if (net.Down || smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
         using var search = new System.Threading.CancellationTokenSource();
         guardSearch = search;
+        retryingStun = stun;
         Subtitle.Text = "Looking for a Menaphos market guard. Move the mouse to interrupt.";
         string result;
         bool clicked = false;
-        try { result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked)); }
+        try
+        {
+            if (stun)
+            {
+                // Five game ticks for the stun plus one tick for latency.
+                Subtitle.Text = "Stunned. Waiting 3.6 seconds before looking for the guard.";
+                await System.Threading.Tasks.Task.Delay(3600, search.Token);
+                if (id != generation || net.Down || windowGone || recovery != null || closing || ResumeStun.IsChecked != true) return;
+                Subtitle.Text = "Checking for a Menaphos market guard after stun.";
+            }
+            result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked));
+        }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { result = "Guard search failed: " + ex.Message; }
-        finally { if (guardSearch == search) guardSearch = null; }
+        finally { if (guardSearch == search) { guardSearch = null; retryingStun = false; } }
         if (id != generation || closing || search.IsCancellationRequested) return;
         if (clicked) idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
         else if (refresh && Notify.IsChecked == true) Toast("Thieving needs attention", result, timeoutMs: 15000);
@@ -320,7 +335,7 @@ public partial class Dashboard : Window
     {
         if (worker == null) return;
         recovery?.Cancel(); recovery = null;
-        guardSearch?.Cancel(); guardSearch = null;
+        guardSearch?.Cancel(); guardSearch = null; retryingStun = false;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
         SaveSession();
@@ -353,7 +368,19 @@ public partial class Dashboard : Window
         if (f[0] == "state") { data.State[f[1]] = f[2]; if (f[1] == "window") { ObservePoll(); data.Sample(elapsed); } }
         if (f[0] == "line")
         {
+            int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
             data.Line(f[2], elapsed);
+            if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
+            {
+                guardSearch?.Cancel();
+                if (retryingStun) Subtitle.Text = data.Deaths != deaths ? "Stun retry cancelled: death." : "Pickpocketing resumed; retry cancelled.";
+            }
+            if (data.Stuns != stuns && Profile == "thieving" && ResumeStun.IsChecked == true &&
+                recovery == null && !windowGone && !retryingStun)
+            {
+                guardSearch?.Cancel(); guardSearch = null;
+                FindGuard(generation, refresh: true, stun: true);
+            }
             if (!goalReached && goal > 0 && data.Xp >= goal)
             {
                 goalReached = true; data.Add(elapsed, "Goal", "Session XP goal reached");
@@ -513,6 +540,13 @@ public partial class Dashboard : Window
                 if (!ConnectionWatch.Test()) return 14;
                 if (!IdleWatch.Test()) return 22;
                 if (!GameLogin.TestRecovery()) return 23;
+                var stunned = new Session("thieving", 0);
+                stunned.Line("[01:23:45] You have been stunned.", 1);
+                stunned.Line("You've been stunned!", 2);
+                stunned.Line("You nimbly avoid getting stunned.", 3);
+                stunned.Line("You fail to steal from the target.", 4);
+                stunned.Line("Other player: You have been stunned.", 5);
+                if (stunned.Stuns != 2) return 24;
                 if (!GameLogin.Test()) return 19;
                 if (!GameLogin.TestGuard()) return 20;
                 int starts = 0;

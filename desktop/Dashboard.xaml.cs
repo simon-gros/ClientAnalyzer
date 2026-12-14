@@ -147,7 +147,7 @@ public partial class Dashboard : Window
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
-        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckIdle(); CheckConnection(); if (IsVisible) Refresh(); } };
+        timer.Tick += (_, _) => { if (worker != null) { if (replay == null) elapsed = watch.Elapsed.TotalSeconds; data.Sample(elapsed); CheckIdle(); CheckConnection(); CheckGap(); if (IsVisible) Refresh(); } };
         SaveHistory.Checked += (_, _) => LoadHistory(); SaveHistory.Unchecked += (_, _) => LoadHistory();
         Navigate(0); ChooseProfile(); if (!testing) LoadOptions(); timer.Start();
     }
@@ -155,16 +155,19 @@ public partial class Dashboard : Window
     // answering for 3 s the game world freezes, so warn; tell again when it is back.
     async void CheckConnection()
     {
-        if (smokeTest || probing || replay != null || !firstFrame || (NetAlerts.IsChecked != true && AutoRecover.IsChecked != true)) return;
+        if (smokeTest || probing || replay != null || !firstFrame || (NetAlerts.IsChecked != true && AutoRecover.IsChecked != true && Profile != "thieving")) return;
         probing = true; int id = generation;
         try
         {
             bool online = await net.ProbeInternet();
             if (id != generation || worker == null) return;
             double now = watch.Elapsed.TotalSeconds;
+            gap.OnlineAt = online ? now : double.NegativeInfinity;
+            if (!online && checkingGap) guardSearch?.Cancel();
             switch (net.Observe(online, now))
             {
                 case ConnectionWatch.Change.Lost:
+                    gap.Disarm();
                     recovery?.Cancel(); recovery = null;
                     guardSearch?.Cancel();
                     string cause = await ConnectionWatch.Diagnose();
@@ -215,12 +218,14 @@ public partial class Dashboard : Window
 
     System.Threading.CancellationTokenSource? guardSearch;
     bool retryingStun;
-    async void FindGuard(int id, bool refresh = false, bool stun = false)
+    async void FindGuard(int id, bool refresh = false, bool stun = false, bool stalled = false)
     {
         if (net.Down || smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
         using var search = new System.Threading.CancellationTokenSource();
         guardSearch = search;
         retryingStun = stun;
+        checkingGap = stalled;
+        gap.Disarm();
         Subtitle.Text = "Looking for a Menaphos market guard. Move the mouse to interrupt.";
         string result;
         bool clicked = false;
@@ -234,13 +239,19 @@ public partial class Dashboard : Window
                 if (id != generation || net.Down || windowGone || recovery != null || closing || ResumeStun.IsChecked != true) return;
                 Subtitle.Text = "Checking for a Menaphos market guard after stun.";
             }
-            result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked));
+            result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token, out clicked, stalled));
         }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) { result = "Guard search failed: " + ex.Message; }
-        finally { if (guardSearch == search) { guardSearch = null; retryingStun = false; } }
+        finally { if (guardSearch == search) { guardSearch = null; retryingStun = checkingGap = false; } }
         if (id != generation || closing || search.IsCancellationRequested) return;
-        if (clicked) idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
+        if (clicked)
+        {
+            idle.Tick(elapsed, IdleLimit.SelectedIndex * 5, true);
+            // A guard may move before the first successful pickpocket. A stall retry
+            // never arms itself again: require fresh progress before another one.
+            if (!stalled) gap.Arm(watch.Elapsed.TotalSeconds);
+        }
         else if (refresh && Notify.IsChecked == true) Toast("Thieving needs attention", result, timeoutMs: 15000);
         Subtitle.Text = result;
         data.Add(elapsed, "System", result);
@@ -282,7 +293,7 @@ public partial class Dashboard : Window
     void Warn(string message) { Message.Text = message; Message.ToolTip = message; Notice.Visibility = Visibility.Visible; }
     void Reset(double xp = 0)
     {
-        idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
+        gap = new(); idle = new(); activity = new(); efficiency = new(); health.Clear(); net = new(); windowGone = false; LoadHistory();
         packSignals = 0; goalReached = false; goal = 0; data = new Session(Profile, xp); elapsed = 0; watch.Reset(); sent.Clear(); preview = false; firstFrame = false;
         Notice.Visibility = Visibility.Collapsed; Status.Text = "●   Ready"; Subtitle.Text = "Choose an activity and start a session. Rates appear after 10 seconds."; Refresh();
     }
@@ -335,7 +346,7 @@ public partial class Dashboard : Window
     {
         if (worker == null) return;
         recovery?.Cancel(); recovery = null;
-        guardSearch?.Cancel(); guardSearch = null; retryingStun = false;
+        guardSearch?.Cancel(); guardSearch = null; retryingStun = checkingGap = false;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
         SaveSession();
@@ -357,6 +368,11 @@ public partial class Dashboard : Window
         if (f.Length < 3) return;
         if (f[0] == "window")
         {
+            if (f[1] != "ok")
+            {
+                gap.FrameAt = double.NegativeInfinity;
+                if (checkingGap) guardSearch?.Cancel();
+            }
             // Capture pauses while the game is minimised or closed and resumes by itself.
             data.Add(elapsed, "System", char.ToUpper(f[2][0]) + f[2][1..]);
             Status.Text = f[1] switch { "minimized" => "●   Paused · game minimised", "gone" => "●   Waiting for the game", _ => "●   Monitoring" };
@@ -365,11 +381,23 @@ public partial class Dashboard : Window
             else if (f[1] == "ok" && windowGone) { windowGone = false; if (tell) Toast("Game window found", "Monitoring resumed.", silent: true); }
             return;
         }
-        if (f[0] == "state") { data.State[f[1]] = f[2]; if (f[1] == "window") { ObservePoll(); data.Sample(elapsed); } }
+        if (f[0] == "state")
+        {
+            data.State[f[1]] = f[2];
+            if (f[1] == "panel.xp" && Profile == "thieving" && long.TryParse(f[2], out var panelXp) && gap.Panel(panelXp)) PickpocketGain();
+            if (f[1] == "window")
+            {
+                gap.FrameAt = watch.Elapsed.TotalSeconds;
+                ObservePoll(); data.Sample(elapsed);
+            }
+        }
         if (f[0] == "line")
         {
             int stuns = data.Stuns, actions = data.Actions, deaths = data.Deaths;
+            double seen = data.SeenXp;
             data.Line(f[2], elapsed);
+            if (Profile == "thieving" && (data.Actions != actions || (data.SeenXp > seen && f[2].Contains("Thieving", StringComparison.OrdinalIgnoreCase)))) PickpocketGain();
+            if (data.Deaths != deaths || data.Stuns != stuns) gap.Disarm();
             if (data.Deaths != deaths || (retryingStun && data.Actions != actions))
             {
                 guardSearch?.Cancel();
@@ -540,6 +568,7 @@ public partial class Dashboard : Window
                 if (!ConnectionWatch.Test()) return 14;
                 if (!IdleWatch.Test()) return 22;
                 if (!GameLogin.TestRecovery()) return 23;
+                if (!PickpocketWatch.Test() || !GameLogin.TestScene()) return 25;
                 var stunned = new Session("thieving", 0);
                 stunned.Line("[01:23:45] You have been stunned.", 1);
                 stunned.Line("You've been stunned!", 2);

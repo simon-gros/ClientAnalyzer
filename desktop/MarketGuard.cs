@@ -98,7 +98,7 @@ public sealed partial class GameLogin
         catch { bmp.Dispose(); throw; }
     }
 
-    public static string StartThieving(CancellationToken token, out bool clicked)
+    public static string StartThieving(CancellationToken token, out bool clicked, bool requireMotion = false)
     {
         clicked = false;
         var old = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
@@ -120,6 +120,20 @@ public sealed partial class GameLogin
             const string stopped = "Guard search interrupted. No click sent.";
             try
             {
+                if (requireMotion)
+                {
+                    var center = new Drawing.Rectangle(bounds.X + bounds.Width / 4, bounds.Y + bounds.Height / 4, bounds.Width / 2, bounds.Height / 2);
+                    bool moving = false;
+                    for (int i = 0; i < 4 && !moving; i++)
+                    {
+                        if (Interrupted() || IsHungAppWindow(game)) return stopped;
+                        using var before = ScreenPatch(center);
+                        Pause(650);
+                        using var after = ScreenPatch(center);
+                        moving = SceneChanged(before, after);
+                    }
+                    if (!moving) return "No game motion detected. Guard retry skipped.";
+                }
                 // The first capture can still be a loading screen after world selection.
                 Drawing.Point[] targets = [];
                 for (int attempt = 0; attempt < 5; attempt++)
@@ -146,10 +160,11 @@ public sealed partial class GameLogin
                         return ReadGuard(tip);
                     }
                     if (!Confirmed()) continue;
+                    if (requireMotion && (IsHungAppWindow(game) || !ConnectionWatch.Reachable().GetAwaiter().GetResult())) return stopped;
                     Pause(100);
                     if (!Confirmed()) continue;
                     token.ThrowIfCancellationRequested();
-                    if (Interrupted() || WindowFromPoint(at) != game) return stopped;
+                    if (Interrupted() || WindowFromPoint(at) != game || IsHungAppWindow(game)) return stopped;
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);
                     try { Thread.Sleep(65); } finally { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
                     clicked = true;

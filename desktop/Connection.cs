@@ -59,6 +59,8 @@ internal sealed class ConnectionWatch
         catch (InvalidOperationException) { return null; }
     }
 
+    internal static async Task<bool> Reachable() => (await Task.WhenAll(Public.Select(h => Ping(h)))).Any(r => r.HasValue);
+
     public async Task<bool> ProbeInternet()
     {
         var results = await Task.WhenAll(Public.Select(h => Ping(h)));

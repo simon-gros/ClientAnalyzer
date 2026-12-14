@@ -27,7 +27,7 @@ public readonly record struct OcrWord(string Text, double X, double Y, double W,
 /// Screens are recognised by on-screen text (Windows OCR), so it does not
 /// depend on resolution or exact button positions. It clicks with the real
 /// mouse and puts the cursor back afterwards.
-public sealed class GameLogin
+public sealed partial class GameLogin
 {
     public const string SteamAppId = "1343400";
     public const string GameExe = "rs2client";

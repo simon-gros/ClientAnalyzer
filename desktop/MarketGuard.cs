@@ -1,0 +1,188 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Drawing = System.Drawing;
+
+namespace ClientAnalyzer;
+
+public sealed partial class GameLogin
+{
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    // Group gold pixels into small tiles, then rank compact clusters near the player.
+    // These are hover suggestions only. Colour alone never authorizes a click.
+    static IEnumerable<Drawing.Point> GoldTargets(Drawing.Bitmap image)
+    {
+        int w = image.Width, h = image.Height, tile = Math.Clamp(h / 180, 4, 12);
+        int cols = (w + tile - 1) / tile, rows = (h + tile - 1) / tile;
+        var counts = new int[cols * rows];
+        var line = new byte[w * 4];
+        var bits = image.LockBits(new(0, 0, w, h), Drawing.Imaging.ImageLockMode.ReadOnly, Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            for (int y = 0; y < h; y++)
+            {
+                Marshal.Copy(bits.Scan0 + y * bits.Stride, line, 0, line.Length);
+                for (int x = 0; x < w; x++)
+                {
+                    int i = x * 4, b = line[i], g = line[i + 1], r = line[i + 2];
+                    if (r >= 130 && g >= 100 && g - b >= 48 && r - b >= 65 && r - g is >= -32 and <= 95)
+                        counts[y / tile * cols + x / tile]++;
+                }
+            }
+        }
+        finally { image.UnlockBits(bits); }
+        var targets = new List<(Drawing.Point point, double score)>();
+        int threshold = Math.Max(2, tile * tile / 6);
+        var queue = new Queue<int>();
+        for (int start = 0; start < counts.Length; start++)
+        {
+            if (counts[start] < threshold) continue;
+            queue.Enqueue(start); counts[start] = 0;
+            int l = cols, r = 0, t = rows, b = 0, size = 0;
+            while (queue.TryDequeue(out int key))
+            {
+                int x = key % cols, y = key / cols;
+                l = Math.Min(l, x); r = Math.Max(r, x); t = Math.Min(t, y); b = Math.Max(b, y); size++;
+                for (int j = Math.Max(0, y - 1); j <= Math.Min(rows - 1, y + 1); j++)
+                    for (int i = Math.Max(0, x - 1); i <= Math.Min(cols - 1, x + 1); i++)
+                    {
+                        int n = j * cols + i;
+                        if (counts[n] >= threshold) { counts[n] = 0; queue.Enqueue(n); }
+                    }
+            }
+            if (size < 3 || b - t < 1 || r - l > 26 || b - t > 44 || r - l > 3 * (b - t + 1)) continue;
+            var p = new Drawing.Point((l + r + 1) * tile / 2, (t + b + 1) * tile / 2);
+            double distance = Math.Abs(p.X - w / 2) + Math.Abs(p.Y - h / 2);
+            targets.Add((p, distance / h - Math.Min(size, 24) * .008));
+        }
+        return targets.OrderBy(x => x.score).Take(12).Select(x => x.point);
+    }
+
+    static bool GuardLabel(IEnumerable<OcrWord> words)
+    {
+        var ordered = words.OrderBy(o => o.X).ToArray();
+        foreach (var first in ordered.Where(o => Clean(o.Text).StartsWith("pickpocket", StringComparison.Ordinal)))
+        {
+            string text = Clean(first.Text);
+            var last = first;
+            foreach (var next in ordered.Where(o => o.X > first.X && Math.Abs(o.Cy - first.Cy) < first.H * .65))
+            {
+                if (!Adjacent(last, next)) break;
+                text += Clean(next.Text); last = next;
+            }
+            if (text == "pickpocketmenaphosmarketguard") return true;
+        }
+        return false;
+    }
+
+    static bool ReadGuard(Drawing.Bitmap tip)
+    {
+        if (GuardLabel(Ocr(tip, 2))) return true;
+        using var inverted = Inverted(tip);
+        return GuardLabel(Ocr(inverted, 2));
+    }
+
+    static Drawing.Bitmap ScreenPatch(Drawing.Rectangle rect)
+    {
+        var bmp = new Drawing.Bitmap(rect.Width, rect.Height);
+        try
+        {
+            using var g = Drawing.Graphics.FromImage(bmp);
+            g.CopyFromScreen(rect.Location, Drawing.Point.Empty, rect.Size);
+            return bmp;
+        }
+        catch { bmp.Dispose(); throw; }
+    }
+
+    public static string StartThieving(CancellationToken token)
+    {
+        var old = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var game = FindGameWindow();
+            if (game == IntPtr.Zero || IsIconic(game)) return "Open RuneScape and start a new session to find the guard.";
+            Front(game);
+            void Pause(int ms) { if (token.WaitHandle.WaitOne(ms)) token.ThrowIfCancellationRequested(); }
+            Pause(350);
+            var origin = new POINT();
+            if (GetForegroundWindow() != game || !GetClientRect(game, out var rc) || !ClientToScreen(game, ref origin) || rc.Right < 400 || rc.Bottom < 250 || !GetCursorPos(out var back))
+                return "RuneScape is not ready. No click sent.";
+            var bounds = new Drawing.Rectangle(origin.X, origin.Y, rc.Right, rc.Bottom);
+            var expected = back;
+            bool StillHere() => GetCursorPos(out var now) && now.X == expected.X && now.Y == expected.Y && GetForegroundWindow() == game;
+            bool Interrupted() => !StillHere() || GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0 || GetAsyncKeyState(27) < 0;
+            const string stopped = "Guard search interrupted. No click sent.";
+            try
+            {
+                // The first capture can still be a loading screen after world selection.
+                Drawing.Point[] targets = [];
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    if (attempt > 0) Pause(1000);
+                    if (Interrupted()) return stopped;
+                    using var frame = ScreenPatch(bounds);
+                    targets = GoldTargets(frame).ToArray();
+                    if (targets.Length > 0) break;
+                }
+                foreach (var p in targets)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (Interrupted()) return stopped;
+                    var at = new POINT { X = origin.X + p.X, Y = origin.Y + p.Y };
+                    if (WindowFromPoint(at) != game || !SetCursorPos(at.X, at.Y)) continue;
+                    expected = at;
+                    Pause(420);
+                    var region = Drawing.Rectangle.Intersect(bounds, new Drawing.Rectangle(at.X - 420, at.Y - 100, 840, 200));
+                    bool Confirmed()
+                    {
+                        if (Interrupted() || WindowFromPoint(at) != game) return false;
+                        using var tip = ScreenPatch(region);
+                        return ReadGuard(tip);
+                    }
+                    if (!Confirmed()) continue;
+                    Pause(100);
+                    if (!Confirmed()) continue;
+                    token.ThrowIfCancellationRequested();
+                    if (Interrupted() || WindowFromPoint(at) != game) return stopped;
+                    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                    try { Thread.Sleep(65); } finally { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+                    return "Clicked Pickpocket Menaphos market guard once.";
+                }
+                return "No confirmed Pickpocket Menaphos market guard tooltip. No click sent.";
+            }
+            finally { if (StillHere()) SetCursorPos(back.X, back.Y); }
+        }
+        finally { SetThreadDpiAwarenessContext(old); }
+    }
+
+    internal static bool TestGuard()
+    {
+        using var img = new Drawing.Bitmap(800, 600);
+        using (var g = Drawing.Graphics.FromImage(img))
+        {
+            g.FillRectangle(Drawing.Brushes.Gold, 360, 240, 24, 48);
+            g.FillRectangle(Drawing.Brushes.Red, 400, 240, 24, 48);
+            g.FillRectangle(Drawing.Brushes.Yellow, 10, 10, 1, 1);
+        }
+        foreach (var face in new[] { ("Arial", Drawing.FontStyle.Regular), ("Segoe UI", Drawing.FontStyle.Bold) })
+        {
+            using var tip = new Drawing.Bitmap(840, 200);
+            using (var g = Drawing.Graphics.FromImage(tip))
+            using (var font = new Drawing.Font(face.Item1, 18, face.Item2, Drawing.GraphicsUnit.Pixel))
+            {
+                g.Clear(Drawing.Color.Black);
+                g.DrawString("Pickpocket Menaphos market guard", font, Drawing.Brushes.White, 420, 110);
+            }
+            if (!ReadGuard(tip)) return false;
+        }
+        OcrWord[] label = [new("Pickpocket", 0, 0, 70, 16), new("Menaphos", 76, 0, 65, 16), new("market", 146, 0, 45, 16), new("guard", 196, 0, 38, 16)];
+        return GoldTargets(img).SequenceEqual([new Drawing.Point(372, 264)]) && GuardLabel(label)
+            && !GuardLabel(label.Skip(1)) && !GuardLabel([label[0] with { Text = "Talk-to" }, .. label[1..]])
+            && !GuardLabel([.. label[..3], label[3] with { Y = 40 }]) && !GuardLabel([.. label[..3], label[3] with { Text = "merchant" }]);
+    }
+}

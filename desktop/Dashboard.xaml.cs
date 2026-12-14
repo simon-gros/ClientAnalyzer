@@ -132,7 +132,7 @@ public partial class Dashboard : Window
         tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Restore(); tray.BalloonTipClicked += (_, _) => Restore();
         Loaded += (_, _) => tray.Visible = true;
         if (showRequest != null) showWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) => Dispatcher.BeginInvoke(Restore), null, -1, false);
-        Closing += (_, _) => { closing = true; showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
+        Closing += (_, _) => { closing = true; login?.Cancel(); showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
         Login.Click += (_, _) => LogIn();
@@ -176,13 +176,47 @@ public partial class Dashboard : Window
     async void LogIn()
     {
         if (login != null) { login.Cancel(); return; }
+        if (worker != null || guardSearch != null) return;
+        Start.IsEnabled = Profiles.IsEnabled = Demo.IsEnabled = Replay.IsEnabled = Live.IsEnabled = false;
         login = new System.Threading.CancellationTokenSource();
         Login.Content = "Cancel login";
-        var progress = new Progress<string>(s => { Subtitle.Text = "Login: " + s; data.Add(elapsed, "System", "Login: " + s); if (IsVisible) Refresh(); });
+        var progress = new Progress<string>(s => { if (login == null) return; Subtitle.Text = "Login: " + s; data.Add(elapsed, "System", "Login: " + s); if (IsVisible) Refresh(); });
         bool ok = false;
         try { ok = await new GameLogin(progress, login.Token).Run(); }
-        finally { login.Dispose(); login = null; Login.Content = "Log in to RuneScape"; }
-        if (!ok && !closing) Warn(Subtitle.Text);
+        finally
+        {
+            ok &= !login.IsCancellationRequested;
+            login.Dispose(); login = null; Login.Content = "Log in to RuneScape";
+            Start.IsEnabled = Profiles.IsEnabled = Demo.IsEnabled = Replay.IsEnabled = Live.IsEnabled = true;
+        }
+        if (closing) return;
+        if (!ok) { Warn(Subtitle.Text); return; }
+        StartLiveAfterLogin(Begin);
+    }
+
+    void StartLiveAfterLogin(Action start)
+    {
+        if (worker != null || closing) return;
+        replay = null;
+        Source.Text = "Live window";
+        start();
+    }
+
+    System.Threading.CancellationTokenSource? guardSearch;
+    async void FindGuard(int id)
+    {
+        if (smokeTest || replay != null || Profile != "thieving" || worker == null || guardSearch != null) return;
+        using var search = new System.Threading.CancellationTokenSource();
+        guardSearch = search;
+        Subtitle.Text = "Looking for a Menaphos market guard. Move the mouse to interrupt.";
+        string result;
+        try { result = await System.Threading.Tasks.Task.Run(() => GameLogin.StartThieving(search.Token)); }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex) { result = "Guard search failed: " + ex.Message; }
+        finally { if (guardSearch == search) guardSearch = null; }
+        if (id != generation || closing) return;
+        Subtitle.Text = result;
+        data.Add(elapsed, "System", result);
     }
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
     // A Windows toast; silent ones are visual only. Falls back to a tray balloon
@@ -227,6 +261,7 @@ public partial class Dashboard : Window
     }
     void Controls(bool enabled)
     {
+        Login.IsEnabled = enabled;
         Profiles.IsEnabled = Goal.IsEnabled = XpInput.IsEnabled = Ocr.IsEnabled = Demo.IsEnabled = Live.IsEnabled = Replay.IsEnabled = enabled;
         Start.Content = enabled ? "Start session" : "Stop session";
     }
@@ -272,6 +307,7 @@ public partial class Dashboard : Window
     void Stop()
     {
         if (worker == null) return;
+        guardSearch?.Cancel(); guardSearch = null;
         generation++; var p = worker; worker = null; watch.Stop();
         try { if (!p.HasExited) { p.Kill(true); p.WaitForExit(2000); } } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception e) { Warn(e.Message); }
         SaveSession();
@@ -283,7 +319,9 @@ public partial class Dashboard : Window
         var f = line.Split('\t'); if (f.Length < 2) return;
         if (f[0] == "poll")
         {
-            if (!firstFrame) { firstFrame = true; watch.Start(); Status.Text = replay == null ? "●   Monitoring" : "●   Replay"; Subtitle.Text = (replay == null ? "Live window" : "Replay") + (XpInput.Text.Length > 0 ? $" · {XpInput.Text} XP/action estimate unless gains are observed" : " · Read-only capture"); }
+            bool firstPoll = !firstFrame;
+            if (firstPoll) { firstFrame = true; watch.Start(); Status.Text = replay == null ? "●   Monitoring" : "●   Replay"; Subtitle.Text = (replay == null ? "Live window" : "Replay") + (XpInput.Text.Length > 0 ? $" · {XpInput.Text} XP/action estimate unless gains are observed" : " · Read-only capture"); }
+            if (firstPoll) FindGuard(generation);
             if (replay != null && double.TryParse(f[1], CultureInfo.InvariantCulture, out var seconds)) elapsed = seconds;
             else elapsed = watch.Elapsed.TotalSeconds;
             data.State.Clear(); return;
@@ -459,6 +497,11 @@ public partial class Dashboard : Window
                 if (!Efficiency.Test()) return 9;
                 if (!ConnectionWatch.Test()) return 14;
                 if (!GameLogin.Test()) return 19;
+                if (!GameLogin.TestGuard()) return 20;
+                int starts = 0;
+                window.replay = "previous replay";
+                window.StartLiveAfterLogin(() => starts++);
+                if (starts != 1 || window.replay != null || window.Source.Text != "Live window") return 21;
                 window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
                 if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
                 window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;

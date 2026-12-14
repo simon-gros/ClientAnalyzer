@@ -19,6 +19,9 @@ public sealed partial class GameLogin
         int w = image.Width, h = image.Height, tile = Math.Clamp(h / 180, 4, 12);
         int cols = (w + tile - 1) / tile, rows = (h + tile - 1) / tile;
         var counts = new int[cols * rows];
+        var armor = new int[counts.Length];
+        var teal = new int[counts.Length];
+        var crimson = new int[counts.Length];
         var line = new byte[w * 4];
         var bits = image.LockBits(new(0, 0, w, h), Drawing.Imaging.ImageLockMode.ReadOnly, Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
@@ -29,13 +32,46 @@ public sealed partial class GameLogin
                 for (int x = 0; x < w; x++)
                 {
                     int i = x * 4, b = line[i], g = line[i + 1], r = line[i + 2];
+                    int k = y / tile * cols + x / tile;
+                    if (r >= 110 && g >= 85 && g - b >= 17 && r - b >= 32 && r - g is >= -20 and <= 80) armor[k]++;
+                    if (g > r + 18 && b > r + 23 && Math.Abs(g - b) < 52 && g >= 65) teal[k]++;
+                    if (r > g + 27 && b > g + 3 && r > b + 8 && r >= 78) crimson[k]++;
                     if (r >= 130 && g >= 100 && g - b >= 48 && r - b >= 65 && r - g is >= -32 and <= 95)
-                        counts[y / tile * cols + x / tile]++;
+                        counts[k]++;
                 }
             }
         }
         finally { image.UnlockBits(bits); }
         var targets = new List<(Drawing.Point point, double score)>();
+        // Gold shoulders, teal trim and a red lower garment. Keep the old
+        // gold-only fallback for side views and alternate lighting.
+        int ColorCount(int[] map, int x, int y, int radius)
+        {
+            int sum = 0;
+            for (int j = Math.Max(0, y - radius); j <= Math.Min(rows - 1, y + radius); j++)
+                for (int i = Math.Max(0, x - radius); i <= Math.Min(cols - 1, x + radius); i++) sum += map[j * cols + i];
+            return sum;
+        }
+        for (int k = 0; k < armor.Length; k++)
+        {
+            if (armor[k] < Math.Max(2, tile * tile / 12)) continue;
+            int x = k % cols, y = k / cols;
+            if (ColorCount(teal, x, y, 2) < 3) continue;
+            for (int d = 2; d <= 16; d += 2)
+            {
+                int radius = Math.Max(1, d / 3), area = tile * tile * radius * radius;
+                int red = ColorCount(crimson, x, y + d, radius);
+                if (red < Math.Max(3, area / 8)) continue;
+                int blue = ColorCount(teal, x, y + d / 2, radius + 1);
+                if (blue < area / 5) continue;
+                int gold = ColorCount(armor, x, y, radius);
+                var point = new Drawing.Point(x * tile + tile / 2, (y + d / 3) * tile + tile / 2);
+                double quality = (Math.Min(gold, area) + Math.Min(red, area) + Math.Min(blue, area)) / (double)area;
+                double distance = Math.Abs(point.X - w / 2) + Math.Abs(point.Y - h / 2);
+                targets.Add((point, distance / h * .4 - .65 - quality * .18));
+                break;
+            }
+        }
         int threshold = Math.Max(2, tile * tile / 6);
         var queue = new Queue<int>();
         for (int start = 0; start < counts.Length; start++)
@@ -59,7 +95,14 @@ public sealed partial class GameLogin
             double distance = Math.Abs(p.X - w / 2) + Math.Abs(p.Y - h / 2);
             targets.Add((p, distance / h - Math.Min(size, 24) * .008));
         }
-        return targets.OrderBy(x => x.score).Take(12).Select(x => x.point);
+        var picks = new List<Drawing.Point>();
+        foreach (var target in targets.OrderBy(x => x.score))
+        {
+            if (picks.Any(p => Math.Abs(p.X - target.point.X) < tile * 3 && Math.Abs(p.Y - target.point.Y) < tile * 3)) continue;
+            picks.Add(target.point);
+            if (picks.Count == 12) break;
+        }
+        return picks;
     }
 
     static bool GuardLabel(IEnumerable<OcrWord> words)
@@ -157,7 +200,9 @@ public sealed partial class GameLogin
                     {
                         if (Interrupted() || WindowFromPoint(at) != game) return false;
                         using var tip = ScreenPatch(region);
-                        return ReadGuard(tip);
+                        bool match = ReadGuard(tip);
+                        SaveCandidate(tip, match);
+                        return match;
                     }
                     if (!Confirmed()) continue;
                     if (requireMotion && (IsHungAppWindow(game) || !ConnectionWatch.Reachable().GetAwaiter().GetResult())) return stopped;

@@ -534,6 +534,11 @@ public partial class Dashboard : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--guard-probe")
+        {
+            GameLogin.ProbeGuard(args[1], args[2]);
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "--login-probe")
         {
             // What the login chain would see and click in a screenshot.

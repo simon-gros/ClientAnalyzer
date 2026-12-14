@@ -23,6 +23,20 @@ public sealed partial class GameLogin
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) { }
     }
 
+    internal static void ProbeScene(string source, string report)
+    {
+        using var img = new Drawing.Bitmap(source);
+        using var output = new StreamWriter(report);
+        foreach (var p in GoldTargets(img)) output.WriteLine($"{p.X},{p.Y}");
+        if (img.Width > 1000)
+        {
+            var words = Ocr(img);
+            output.WriteLine("In-game: " + InGame(words, img.Width, img.Height));
+            output.WriteLine("Login: " + LoginButton(words, img.Width, img.Height));
+        }
+        else output.WriteLine("Guard tooltip: " + ReadGuard(img));
+    }
+
     // Transparent reference against deliberately closer gold distractors. Measures
     // hover candidate rank, not OCR, game hitboxes or successful interactions.
     internal static void ProbeGuard(string source, string report)

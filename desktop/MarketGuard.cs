@@ -31,6 +31,7 @@ public sealed partial class GameLogin
         var armor = new int[counts.Length];
         var teal = new int[counts.Length];
         var crimson = new int[counts.Length];
+        var dark = new int[counts.Length];
         var line = new byte[w * 4];
         var bits = image.LockBits(new(0, 0, w, h), Drawing.Imaging.ImageLockMode.ReadOnly, Drawing.Imaging.PixelFormat.Format32bppArgb);
         try
@@ -42,6 +43,7 @@ public sealed partial class GameLogin
                 {
                     int i = x * 4, b = line[i], g = line[i + 1], r = line[i + 2];
                     int k = y / tile * cols + x / tile;
+                    if (r < 78 && g < 95 && b < 105) dark[k]++;
                     if (r >= 110 && g >= 85 && g - b >= 17 && r - b >= 32 && r - g is >= -20 and <= 80) armor[k]++;
                     if (g > r + 18 && b > r + 23 && Math.Abs(g - b) < 52 && g >= 65) teal[k]++;
                     if (r > g + 27 && b > g + 3 && r > b + 8 && r >= 78) crimson[k]++;
@@ -66,6 +68,22 @@ public sealed partial class GameLogin
             if (armor[k] < Math.Max(2, tile * tile / 12)) continue;
             int x = k % cols, y = k / cols;
             if (ColorCount(teal, x, y, 2) < 3) continue;
+            // The moving guard's front and back both have a gold collar over
+            // blue fabric, dark edges, and a red crest above the shoulders.
+            for (int radius = 1; radius <= 5; radius++)
+            {
+                int area = tile * tile * radius * radius;
+                int gold = ColorCount(armor, x, y, radius);
+                if (gold < area / 2) continue;
+                int cloth = ColorCount(teal, x, y + radius, radius);
+                int shade = ColorCount(dark, x, y, radius);
+                int crest = ColorCount(crimson, x, y - 2 * radius, radius);
+                if (cloth < area / 4 || shade < area / 3 || crest < area / 16) continue;
+                var chest = new Drawing.Point(x * tile + tile / 2, (y + radius / 2) * tile + tile / 2);
+                double shape = (Math.Min(gold, area) + Math.Min(cloth, area) + Math.Min(shade, area) + Math.Min(crest * 3, area)) / (double)area;
+                double offset = Math.Abs(chest.X - w / 2) + Math.Abs(chest.Y - h / 2);
+                targets.Add((chest, offset / h * .25 - 1.3 - shape * .25));
+            }
             for (int d = 2; d <= 16; d += 2)
             {
                 int radius = Math.Max(1, d / 3), area = tile * tile * radius * radius;

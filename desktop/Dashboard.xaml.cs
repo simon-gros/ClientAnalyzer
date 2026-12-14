@@ -534,6 +534,11 @@ public partial class Dashboard : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--scene-probe")
+        {
+            GameLogin.ProbeScene(args[1], args[2]);
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "--guard-probe")
         {
             GameLogin.ProbeGuard(args[1], args[2]);
@@ -544,12 +549,12 @@ public partial class Dashboard : Window
             // What the login chain would see and click in a screenshot.
             using var shot = new System.Drawing.Bitmap(args[1]);
             var words = GameLogin.Ocr(shot);
-            if (GameLogin.FindLogin(words) == null) words.AddRange(GameLogin.NumbersByStars(shot, 21));
+            if (!GameLogin.InGame(words, shot.Width, shot.Height) && GameLogin.LoginButton(words, shot.Width, shot.Height) == null) words.AddRange(GameLogin.NumbersByStars(shot, 21));
             var lines = words.Select(w => $"{w.X:0},{w.Y:0} {w.W:0}x{w.H:0} {w.Text}").ToList();
             lines.Add("self-test: " + GameLogin.Test());
             lines.Add("screen: " + GameLogin.InspectFrame(shot));
             lines.Add("stars: " + string.Join(" ", GameLogin.FindStars(shot).Select(r => $"{r.X},{r.Y} {r.Width}x{r.Height}")));
-            lines.Add("login: " + GameLogin.FindLogin(words));
+            lines.Add("login: " + GameLogin.LoginButton(words, shot.Width, shot.Height));
             lines.Add("world: " + GameLogin.FindWorld(words, shot.Width, shot.Height, 21));
             File.WriteAllLines(args[2], lines);
             return 0;

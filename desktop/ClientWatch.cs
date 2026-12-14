@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Drawing = System.Drawing;
@@ -36,6 +37,8 @@ internal sealed class ClientWatch
         if (w.Ready(39) || !w.Ready(40)) return false;
         if (w.Observe(ClientScreen.Login, 40) || w.Observe(ClientScreen.Lobby, 42) || !w.Observe(ClientScreen.Lobby, 44)) return false;
         if (w.Observe(ClientScreen.Login, 46) || !w.Observe(ClientScreen.Login, 48)) return false;
+        OcrWord[] market = [new("METRICS", 65, 23, 105, 15), new("MINIMAP", 3035, 23, 112, 15), new("CHAT", 119, 895, 68, 15), new("login", 518, 1845, 37, 19)];
+        if (!GameLogin.InGame(market, 3840, 2036) || GameLogin.LoginButton(market, 3840, 2036) != null) return false;
         OcrWord[] login = [new("Log", 460, 300, 30, 20), new("in", 495, 300, 18, 20)];
         OcrWord[] lobby = [new("Play", 400, 280, 50, 20), new("Now", 455, 280, 40, 20), new("21", 700, 380, 20, 15)];
         return GameLogin.Classify(login, 1000, 600) == ClientScreen.Login && GameLogin.Classify(lobby, 1000, 600) == ClientScreen.Lobby &&
@@ -53,13 +56,21 @@ public sealed partial class GameLogin
         foreach (var p in processes) p.Dispose();
         return processes.Length != 0;
     }
+    internal static bool InGame(IReadOnlyList<OcrWord> words, int width, int height)
+    {
+        bool metrics = words.Any(o => o.Cx < width * .4 && o.Cy < height * .2 && Clean(o.Text) == "metrics");
+        bool map = words.Any(o => o.Cx > width * .55 && o.Cy < height * .2 && Clean(o.Text) == "minimap");
+        bool chat = words.Any(o => o.Cx < width * .4 && o.Cy > height * .2 && Clean(o.Text) == "chat");
+        return (map && (metrics || chat)) || (metrics && chat);
+    }
     internal static OcrWord? LoginButton(IReadOnlyList<OcrWord> words, int width, int height)
     {
-        var hit = FindLogin(words);
+        if (InGame(words, width, height)) return null;
+        var hit = FindLogin(words.Where(o => o.Cx >= width * .18 && o.Cx <= width * .82 && o.Cy < height * .92).ToArray());
         return hit is { } b && b.Cx >= width * .2 && b.Cx <= width * .8 && b.Cy >= height * .12 && b.Cy <= height * .9 ? b : null;
     }
     internal static ClientScreen Classify(IReadOnlyList<OcrWord> words, int width, int height) =>
-        LobbyVisible(words) ? ClientScreen.Lobby : LoginButton(words, width, height) != null ? ClientScreen.Login : ClientScreen.Unknown;
+        InGame(words, width, height) ? ClientScreen.Unknown : LobbyVisible(words) ? ClientScreen.Lobby : LoginButton(words, width, height) != null ? ClientScreen.Login : ClientScreen.Unknown;
 
     internal static ClientScreen InspectFrame(Drawing.Bitmap frame)
     {

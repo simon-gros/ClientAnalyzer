@@ -132,9 +132,14 @@ public sealed partial class GameLogin
             if (words == null) { Wait(1500); continue; }
             var (w, h) = words.Value.Size;
             cancel.ThrowIfCancellationRequested();
+            if (InGame(words.Value.Words, w, h))
+            {
+                Say("In-game interface detected; starting live monitoring");
+                return true;
+            }
             bool lobby = LobbyVisible(words.Value.Words);
             var world = recovering && !lobby ? null : FindWorld(words.Value.Words, w, h, World);
-            var login = world == null ? (recovering ? LoginButton(words.Value.Words, w, h) : FindLogin(words.Value.Words)) : null;
+            var login = world == null ? LoginButton(words.Value.Words, w, h) : null;
             if (recovering && worldClicks == 0 && loginClicks == 0 && world == null && login == null && started.Elapsed.TotalSeconds > (launching ? 120 : 20))
             {
                 Say("No login or World 21 lobby detected; leaving the game alone.");
@@ -278,7 +283,7 @@ public sealed partial class GameLogin
         using var bmp = new Drawing.Bitmap(rc.Right, rc.Bottom, Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (var g = Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(origin.X, origin.Y, 0, 0, bmp.Size);
         var words = Ocr(bmp);
-        if (FindLogin(words) == null) words.AddRange(NumbersByStars(bmp, World));
+        if (!InGame(words, bmp.Width, bmp.Height) && LoginButton(words, bmp.Width, bmp.Height) == null) words.AddRange(NumbersByStars(bmp, World));
         lastShot?.Dispose(); lastShot = (Drawing.Bitmap)bmp.Clone();
         return (words, (rc.Right, rc.Bottom));
     }

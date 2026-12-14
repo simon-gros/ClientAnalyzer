@@ -135,6 +135,7 @@ public partial class Dashboard : Window
         Closing += (_, _) => { closing = true; showWait?.Unregister(null); if (!testing) SaveOptions(); timer.Stop(); Stop(); tray.Visible = false; tray.Dispose(); menu.Dispose(); };
         TestToast.Click += (_, _) => Toast("Client Analyzer", "Windows notifications are connected.", force: true);
         PauseAlerts.Click += (_, _) => Mute(!muted);
+        Login.Click += (_, _) => LogIn();
         Demo.Click += (_, _) => Sample();
         Replay.Click += (_, _) => { var picker = new Microsoft.Win32.OpenFolderDialog(); if (picker.ShowDialog(this) == true) { replay = picker.FolderName; Source.Text = "Replay · " + replay; } };
         Live.Click += (_, _) => { replay = null; Source.Text = "Live window · read-only"; };
@@ -169,6 +170,19 @@ public partial class Dashboard : Window
         }
         catch (Exception ex) { data.Add(elapsed, "System", "Connection check failed: " + ex.Message); }
         finally { probing = false; }
+    }
+    // "Log in to RuneScape": Steam -> game -> maximize -> Login -> world.
+    System.Threading.CancellationTokenSource? login;
+    async void LogIn()
+    {
+        if (login != null) { login.Cancel(); return; }
+        login = new System.Threading.CancellationTokenSource();
+        Login.Content = "Cancel login";
+        var progress = new Progress<string>(s => { Subtitle.Text = "Login: " + s; data.Add(elapsed, "System", "Login: " + s); if (IsVisible) Refresh(); });
+        bool ok = false;
+        try { ok = await new GameLogin(progress, login.Token).Run(); }
+        finally { login.Dispose(); login = null; Login.Content = "Log in to RuneScape"; }
+        if (!ok && !closing) Warn(Subtitle.Text);
     }
     void Restore() { Show(); WindowState = WindowState.Normal; Refresh(); Activate(); }
     // A Windows toast; silent ones are visual only. Falls back to a tray balloon
@@ -412,6 +426,20 @@ public partial class Dashboard : Window
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--login-probe")
+        {
+            // What the login chain would see and click in a screenshot.
+            using var shot = new System.Drawing.Bitmap(args[1]);
+            var words = GameLogin.Ocr(shot);
+            if (GameLogin.FindLogin(words) == null) words.AddRange(GameLogin.NumbersByStars(shot, 21));
+            var lines = words.Select(w => $"{w.X:0},{w.Y:0} {w.W:0}x{w.H:0} {w.Text}").ToList();
+            lines.Add("self-test: " + GameLogin.Test());
+            lines.Add("stars: " + string.Join(" ", GameLogin.FindStars(shot).Select(r => $"{r.X},{r.Y} {r.Width}x{r.Height}")));
+            lines.Add("login: " + GameLogin.FindLogin(words));
+            lines.Add("world: " + GameLogin.FindWorld(words, shot.Width, shot.Height, 21));
+            File.WriteAllLines(args[2], lines);
+            return 0;
+        }
         bool selfTest = args.Length > 0 && args[0] == "--self-test";
         System.Threading.Mutex? instance = null;
         if (!selfTest)
@@ -430,6 +458,7 @@ public partial class Dashboard : Window
                 if (!Session.TestTrend()) return 13;
                 if (!Efficiency.Test()) return 9;
                 if (!ConnectionWatch.Test()) return 14;
+                if (!GameLogin.Test()) return 19;
                 window.Record("poll\t0"); window.Record("state\tpanel.xp\t71148"); window.Record("state\twindow\t1");
                 if (window.data.Xp != 0 || window.data.State["panel.xp"] != "71148") return 10;
                 window.Record("poll\t1"); if (window.data.State.ContainsKey("panel.xp")) return 11;
